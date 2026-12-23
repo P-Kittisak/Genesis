@@ -16,6 +16,12 @@ pub struct Art {
     pub pixels: Vec<u8>,
     pub oak: [Sprite; 4],
     pub pine: [Sprite; 3],
+    /// ต้นไม้มีหิมะเกาะ
+    pub snow_oak: [Sprite; 4],
+    pub snow_pine: [Sprite; 3],
+    pub snow_jungle: [Sprite; 3],
+    pub snow_acacia: [Sprite; 2],
+    pub snow_hill: [Sprite; 3],
     pub jungle: [Sprite; 3],
     pub acacia: [Sprite; 2],
     pub cactus: [Sprite; 2],
@@ -47,12 +53,27 @@ pub struct Art {
     pub shadow: Sprite,
     pub meteor: Sprite,
     pub star: Sprite,
-    /// คำอธิษฐาน: ฝน รักษา ช่วยรบ
-    pub bubble: [Sprite; 3],
+    /// คำอธิษฐาน: ฝน รักษา ช่วยรบ แล้วตามด้วยจดหมาย คำสัญญา และเด็กหลง
+    pub bubble: [Sprite; 6],
     pub skull: Sprite,
     pub heart: Sprite,
     /// ปีกขึ้นและปีกลง หันขวา
     pub dragon: [Sprite; 2],
+    pub wolf: [Sprite; 2],
+    /// หนวดยักษ์โบกไปมา
+    pub vine: [Sprite; 3],
+    pub saucer: Sprite,
+    pub bird: [Sprite; 2],
+    pub whale: Sprite,
+    /// รูปปั้นของเทพผู้ใจดี และของเทพที่คนกลัว
+    pub statue: [Sprite; 2],
+    pub child: [Sprite; 2],
+    pub petal: Sprite,
+    pub flake: Sprite,
+    pub arrow: Sprite,
+    /// มือเทพที่กำลังหยิบ
+    pub hand: Sprite,
+    pub snowman: Sprite,
 }
 
 const INK: Rgb = [38, 30, 36];
@@ -94,6 +115,12 @@ impl Art {
             oak: [([74, 128, 52], 0), ([92, 146, 58], 1), ([62, 112, 54], 2), ([118, 150, 60], 3)]
                 .map(|(c, k)| s.put(oak(c, k))),
             pine: [[44, 96, 70], [54, 108, 72], [38, 82, 66]].map(|c| s.put(pine(c))),
+            snow_oak: [([74, 128, 52], 0), ([92, 146, 58], 1), ([62, 112, 54], 2), ([118, 150, 60], 3)]
+                .map(|(c, k)| s.put(snowy(oak(shade(c, 0.86), k)))),
+            snow_pine: [[44, 96, 78], [54, 108, 84], [38, 82, 74]].map(|c| s.put(snowy(pine(c)))),
+            snow_jungle: [[36, 116, 56], [52, 132, 48], [30, 100, 62]].map(|c| s.put(snowy(jungle(shade(c, 0.86))))),
+            snow_acacia: [[128, 140, 58], [146, 146, 66]].map(|c| s.put(snowy(acacia(c)))),
+            snow_hill: [0, 1, 2].map(|k| s.put(snowy(hill(k)))),
             jungle: [[36, 116, 56], [52, 132, 48], [30, 100, 62]].map(|c| s.put(jungle(c))),
             acacia: [[128, 140, 58], [146, 146, 66]].map(|c| s.put(acacia(c))),
             cactus: [0, 1].map(|k| s.put(cactus(k))),
@@ -124,10 +151,29 @@ impl Art {
             shadow: s.put(shadow()),
             meteor: s.put(meteor()),
             star: s.put(Canvas::text(&["..W..", "..W..", "WWWWW", "..W..", "..W.."], ink)),
-            bubble: [0, 1, 2].map(|k| s.put(bubble(k))),
+            bubble: [0, 1, 2, 3, 4, 5].map(|k| s.put(bubble(k))),
             skull: s.put(Canvas::text(&[".www.", "wwwww", "wkwkw", "wwwww", ".w.w."], ink).outline(INK)),
             heart: s.put(Canvas::text(&[".r.r.", "rrrrr", "rrrrr", ".rrr.", "..r.."], ink)),
             dragon: [0, 1].map(|f| s.put(dragon(f))),
+            wolf: [0, 1].map(|f| s.put(wolf(f))),
+            vine: [0, 1, 2].map(|f| s.put(vine(f))),
+            saucer: s.put(saucer()),
+            bird: [["w...w", ".w.w.", "..k.."], [".....", "wwkww", "....."]].map(|r| s.put(Canvas::text(&r, ink))),
+            whale: s.put(whale()),
+            statue: [0, 1].map(|k| s.put(statue(k))),
+            child: [["y.N.y", ".ys..", ".yyy.", "..y..", ".n.n."], ["..N..", "yysyy", "..y..", "..y..", "..n.."]]
+                .map(|r| s.put(Canvas::text(&r, ink).outline(INK))),
+            petal: s.put(Canvas::text(&["p.", "pP"], ink)),
+            flake: s.put(Canvas::text(&[".W.", "WWW", ".W."], ink)),
+            arrow: s.put(Canvas::text(&["r....n....W.", "rrnnnnnnnWWW", "r....n....W."], ink).outline(INK)),
+            hand: s.put(hand()),
+            snowman: s.put(
+                Canvas::text(
+                    &[".kkk.", "kkkkk", ".www.", ".kwk.", ".woo.", "rrrrr", "wwkww", "wwwww", "wwkww", ".www."],
+                    ink,
+                )
+                .outline(INK),
+            ),
         };
         art.pixels = s.pixels;
         art
@@ -135,9 +181,14 @@ impl Art {
 
     pub fn all(&self) -> Vec<Sprite> {
         let mut v = Vec::new();
-        let groups: [&[Sprite]; 22] = [
+        let groups: [&[Sprite]; 32] = [
             &self.oak,
             &self.pine,
+            &self.snow_oak,
+            &self.snow_pine,
+            &self.snow_jungle,
+            &self.snow_acacia,
+            &self.snow_hill,
             &self.jungle,
             &self.acacia,
             &self.cactus,
@@ -158,12 +209,18 @@ impl Art {
             &self.cloud,
             &self.bubble,
             &self.dragon,
+            &self.wolf,
+            &self.vine,
+            &self.bird,
+            &self.statue,
+            &self.child,
         ];
         groups.iter().for_each(|g| v.extend_from_slice(g));
         self.house.iter().for_each(|g| v.extend_from_slice(g));
         self.soldier.iter().for_each(|g| v.extend_from_slice(g));
         v.extend([self.windmill, self.gantry, self.rocket, self.drop, self.spark, self.puff, self.glow]);
         v.extend([self.shadow, self.meteor, self.star, self.skull, self.heart]);
+        v.extend([self.saucer, self.whale, self.petal, self.flake, self.arrow, self.hand, self.snowman]);
         v
     }
 }
@@ -186,6 +243,11 @@ fn ink(c: char) -> [u8; 4] {
         'y' => solid(246, 204, 84),
         'o' => solid(238, 142, 54),
         'l' => solid(214, 178, 122),
+        'p' => solid(255, 196, 214),
+        'P' => solid(240, 140, 172),
+        'v' => solid(150, 84, 160),
+        'V' => solid(98, 52, 116),
+        'c' => solid(150, 236, 220),
         'T' => [255, 255, 255, TINT],
         't' => [186, 186, 186, TINT],
         _ => [0; 4],
@@ -201,6 +263,20 @@ fn oak(c: Rgb, k: i32) -> Canvas {
     a.ball(8.8, 6.6 + lean, 3.4, 3.4, shade(c, 0.84));
     a.ball(6.4 + lean * 0.4, 4.8, 4.2, 3.8, c);
     a.outline(shade(c, 0.4))
+}
+
+/// หิมะเกาะด้านบนของทรงพุ่ม
+fn snowy(mut a: Canvas) -> Canvas {
+    for x in 0..a.w {
+        let Some(top) = (0..a.h).find(|y| a.get(x, *y)[3] > 0) else { continue };
+        let thick = 2 + (x * 5 + 1) % 3;
+        for y in top + 1..(top + 1 + thick).min(a.h - 4) {
+            if a.get(x, y + 1)[3] > 0 {
+                a.dot(x, y, if y == top + thick { [196, 214, 230] } else { [240, 246, 250] });
+            }
+        }
+    }
+    a
 }
 
 fn pine(c: Rgb) -> Canvas {
@@ -838,6 +914,9 @@ fn bubble(k: usize) -> Canvas {
         ["..B..", ".BBB.", "BBbBB", "BBBBB", ".BBB."],
         [".rrr.", "rrWrr", "rWWWr", "rrWrr", ".rrr."],
         ["GGGGG", "GTTTG", "GTTTG", ".GTG.", "..G.."],
+        ["nnnnn", "nNwNn", "nwNwn", "nwwwn", "nnnnn"],
+        ["..o..", "..o..", "..o..", ".....", "..o.."],
+        [".ooo.", "...o.", "..oo.", ".....", "..o.."],
     ][k];
     let mut a = Canvas::new(13, 13);
     a.rect(2, 1, 9, 9, [252, 248, 236]);
@@ -899,4 +978,121 @@ fn dragon(frame: usize) -> Canvas {
         ],
     ];
     Canvas::text(&rows[frame], ink).outline(INK)
+}
+
+fn wolf(frame: usize) -> Canvas {
+    let rows: [[&str; 6]; 2] = [
+        [".........G.G", "G........GGGG", ".GggggggGGkGG", "..gGGGGGGGGGk", "..GG....GG...", ".G..G..G..G.."],
+        [".........G.G", ".........GGGG", "GGggggggGGkGG", "..gGGGGGGGGGk", "..GG....GG...", "...GG...GG..."],
+    ];
+    Canvas::text(&rows[frame], ink).outline(INK)
+}
+
+/// หนวดโค้งเรียวขึ้นไป มีปุ่มดูดด้านใน
+fn vine(frame: usize) -> Canvas {
+    let mut a = Canvas::new(34, 44);
+    let lean = [-1.0, 0.0, 1.0][frame];
+    for step in 0..110 {
+        let t = step as f32 / 110.0;
+        let x = 16.0 + (t * 4.4 + lean * 0.5).sin() * 9.0 * t + lean * 3.0 * t;
+        let y = 42.0 - t * 38.0 + (t - 0.8).max(0.0) * 24.0;
+        let r = 5.2 * (1.0 - t).powf(0.8) + 1.0;
+        a.ball(x, y, r, r, [142, 78, 154]);
+    }
+    for step in (6..100).step_by(9) {
+        let t = step as f32 / 110.0;
+        let x = 16.0 + (t * 4.4 + lean * 0.5).sin() * 9.0 * t + lean * 3.0 * t - 2.6 * (1.0 - t);
+        let y = 42.0 - t * 38.0 + (t - 0.8).max(0.0) * 24.0;
+        a.rect(x as i32, y as i32, 2, 1, [236, 184, 206]);
+    }
+    a.outline(INK)
+}
+
+fn saucer() -> Canvas {
+    let mut a = Canvas::new(30, 15);
+    a.ball(15.0, 5.6, 6.0, 5.0, [138, 226, 214]);
+    a.dot(13, 3, [255, 255, 255]);
+    a.dot(12, 4, [255, 255, 255]);
+    a.rect(14, 5, 3, 3, [88, 160, 96]);
+    a.dot(14, 6, INK);
+    a.dot(16, 6, INK);
+    a.ball(15.0, 9.6, 13.4, 3.6, [174, 178, 192]);
+    for (k, x) in (4..27).step_by(4).enumerate() {
+        a.rect(x, 10, 2, 1, if k % 2 == 0 { [250, 214, 90] } else { [240, 96, 84] });
+    }
+    a.outline(INK)
+}
+
+fn whale() -> Canvas {
+    Canvas::text(
+        &[
+            ".....BBBBBB........",
+            "...BBBBBBBBBB....B.B",
+            "..BBBBBBBBBBBBB..BBB",
+            ".BBkBBBBBBBBBBBBBBB",
+            ".bbbbbbBBBBBBBBBB",
+            "...wbwbwbbb",
+        ],
+        ink,
+    )
+}
+
+fn statue(kind: usize) -> Canvas {
+    let (stone, base): (Rgb, Rgb) = [([246, 214, 120], [206, 196, 180]), ([92, 84, 100], [70, 62, 74])][kind];
+    let mut a = Canvas::new(13, 25);
+    a.rect(1, 21, 11, 3, base);
+    a.rect(2, 20, 9, 1, shade(base, 1.2));
+    for y in 9..20 {
+        let half = 1 + (y - 8) / 4;
+        for x in -half..=half {
+            a.dot(6 + x, y, shade(stone, if x < 0 { 1.12 } else { 0.8 }));
+        }
+    }
+    a.ball(6.5, 6.6, 2.4, 2.6, stone);
+    if kind == 0 {
+        // แขนกางรับ และรัศมีเหนือหัว
+        a.rect(2, 11, 3, 1, stone);
+        a.rect(8, 11, 3, 1, shade(stone, 0.85));
+        a.dot(2, 10, stone);
+        a.dot(10, 10, stone);
+        a.rect(4, 2, 5, 1, [255, 244, 190]);
+    } else {
+        // แขนชูสายฟ้า และเขา
+        a.rect(9, 8, 1, 4, stone);
+        a.rect(9, 3, 1, 5, [250, 214, 90]);
+        a.dot(10, 5, [250, 214, 90]);
+        a.dot(8, 6, [250, 214, 90]);
+        a.dot(4, 3, stone);
+        a.dot(8, 3, stone);
+        a.dot(5, 6, [255, 80, 60]);
+        a.dot(7, 6, [255, 80, 60]);
+    }
+    a.outline(INK)
+}
+
+fn hand() -> Canvas {
+    // นิ้วโป้งกับนิ้วชี้หนีบลงมาจากแขนเสื้อขลิบทอง นิ้วที่เหลืองออยู่ด้านหลัง
+    Canvas::text(
+        &[
+            "....yyyyyyyyy...",
+            "....yoyoyoyoy...",
+            "....yyyyyyyyy...",
+            ".....wwwwwww....",
+            "....WWwwwwwww...",
+            "...WWwwwwwwwww..",
+            "..WWwwwwwwwwwww.",
+            ".WWwwWwwwgwwgwww",
+            ".Www.WwwwgwwgwwG",
+            ".Www.WwwgwwgwwwG",
+            ".Www.WwwgwwgwwG.",
+            ".Www.WwwgGGgGG..",
+            "..Ww.WwwG.......",
+            "..Www.WwG.......",
+            "...Ww.WwG.......",
+            "...WwwWwG.......",
+            "....wwwG........",
+        ],
+        ink,
+    )
+    .outline(INK)
 }

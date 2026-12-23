@@ -30,6 +30,9 @@ pub fn down(e: &PointerEvent) {
         if h.down.len() == 1 {
             (h.start, h.dragged) = ((x, y), false);
             h.painting = e.button() == 0 && engine::with(|g| g.molds()).unwrap_or(false);
+            if e.button() == 0 {
+                engine::with(|g| g.press(x, y, e.pointer_type() != "mouse"));
+            }
             if e.pointer_type() != "mouse" {
                 // ให้เห็นวงของพลังใต้นิ้วก่อนปล่อย
                 engine::with(|g| g.hover(g.power.map(|_| (x, y))));
@@ -45,6 +48,7 @@ pub fn down(e: &PointerEvent) {
             (h.dragged, h.painting) = (true, false);
             engine::with(|g| {
                 g.paint(false);
+                g.release(true);
                 g.hover(None);
             });
         }
@@ -54,8 +58,12 @@ pub fn down(e: &PointerEvent) {
 pub fn moved(e: &PointerEvent) {
     let (x, y) = spot(e);
     HANDS.with_borrow_mut(|h| {
-        if e.pointer_type() == "mouse" || h.painting {
+        let holding = engine::with(|g| g.holding()).unwrap_or(false);
+        if e.pointer_type() == "mouse" || h.painting || holding {
             engine::with(|g| g.hover(Some((x, y))));
+        }
+        if holding {
+            engine::with(|g| g.drag(x, y));
         }
         let Some(k) = h.down.iter().position(|d| d.0 == e.pointer_id()) else { return };
         let (ox, oy) = (h.down[k].1, h.down[k].2);
@@ -64,13 +72,14 @@ pub fn moved(e: &PointerEvent) {
             let slack = if e.pointer_type() == "mouse" { 6.0 } else { 12.0 };
             if (x - h.start.0).hypot(y - h.start.1) > slack && !h.dragged {
                 h.dragged = true;
+                engine::with(|g| g.unpress());
                 if h.painting {
                     engine::with(|g| g.paint(true));
-                } else if e.pointer_type() != "mouse" {
+                } else if e.pointer_type() != "mouse" && !holding {
                     engine::with(|g| g.hover(None));
                 }
             }
-            if h.dragged && !h.painting {
+            if h.dragged && !h.painting && !holding {
                 engine::with(|g| g.pan(x - ox, y - oy));
             }
         } else if h.down.len() == 2 {
@@ -95,7 +104,18 @@ pub fn up(e: &PointerEvent, cancelled: bool) {
             return;
         }
         let mouse_paint = h.painting && e.pointer_type() == "mouse";
-        engine::with(|g| g.paint(false));
+        let holding = engine::with(|g| {
+            g.paint(false);
+            let holding = g.holding();
+            if holding {
+                g.drag(x, y);
+            }
+            g.release(cancelled);
+            holding
+        });
+        if holding == Some(true) {
+            h.dragged = true;
+        }
         if held == 1 && !h.dragged && !cancelled && !mouse_paint {
             if e.button() == 2 {
                 engine::with(|g| g.power = None);

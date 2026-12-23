@@ -1,4 +1,4 @@
-use gw_world::map::{DIRS, H, Map, Res, W};
+use gw_world::map::{Biome, DIRS, H, Map, Res, W};
 
 #[test]
 fn same_seed_same_map() {
@@ -50,5 +50,25 @@ fn every_resource_exists_on_land() {
             assert!(!spots.is_empty(), "seed {seed}: ไม่มี{}", r.name());
             assert!(spots.iter().all(|&i| m.is_land(i)));
         }
+    }
+}
+
+/// ดาวแต่ละดวงต้องดูออกว่าเป็นดาวอะไรตั้งแต่แรกเห็น
+#[test]
+fn planets_look_like_their_names() {
+    use gw_world::Planet;
+    for seed in 0..6 {
+        let share = |p: Planet, f: &dyn Fn(Biome) -> bool| {
+            let m = Map::on(seed, p);
+            let land: Vec<usize> = (0..W * H).filter(|i| m.is_land(*i)).collect();
+            land.iter().filter(|i| f(m.biome[**i])).count() as f32 / land.len() as f32
+        };
+        let cold = |b: Biome| matches!(b, Biome::Snow | Biome::Tundra | Biome::Taiga | Biome::Mountain);
+        let (ice, green) = (share(Planet::Ice, &cold), share(Planet::Green, &cold));
+        assert!(ice > 0.62 && ice > green * 3.0, "{seed}: น้ำแข็ง {ice} เขียว {green}");
+        // ต้องเหลือโอเอซิสพอให้คนอยู่ได้
+        assert!(ice < 0.92, "{seed}: {ice}");
+        let dry = |b: Biome| matches!(b, Biome::Desert | Biome::Savanna);
+        assert!(share(Planet::Lava, &dry) > share(Planet::Green, &dry), "{seed}");
     }
 }

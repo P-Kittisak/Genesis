@@ -1,8 +1,10 @@
 //! ข้อมูลที่หน้าจอแสดง คัดออกมาจากโลกเป็นค่าที่เทียบกันได้ หน้าจอจึงวาดใหม่เฉพาะเมื่อเปลี่ยน
 
 use crate::engine::{Game, Pick, SPEEDS};
+use gw_view::folk;
+use gw_world::rng::hash2;
 use gw_world::tech::{self, AGES, DISCOVERIES, PER_AGE};
-use gw_world::{Charm, Creed, Event, Power, Stance, World, people};
+use gw_world::{Charm, Creed, End, Event, EventKind, FoeKind, Planet, Power, SeasonKind, Stance, Task, World, people};
 
 #[derive(Clone, PartialEq, Default)]
 pub struct Hud {
@@ -17,6 +19,34 @@ pub struct Hud {
     pub group: usize,
     pub fps: i32,
     pub drawn: usize,
+    pub planet: Planet,
+    /// จดหมายที่รอ ฉบับเก่าสุดอยู่หน้า
+    pub letters: Vec<u32>,
+    pub chores: Vec<Chore>,
+    pub foes: Vec<(u32, FoeKind)>,
+    /// ฤดูยาว และปีที่เหลือ
+    pub season: Option<(SeasonKind, i32)>,
+    pub heat: i32,
+    pub star: Star,
+}
+
+/// คำสัญญาที่ค้างอยู่
+#[derive(Clone, PartialEq)]
+pub struct Chore {
+    pub id: u32,
+    pub text: String,
+    pub child: bool,
+    pub left: i32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Star {
+    #[default]
+    None,
+    /// ยานออกไปแล้ว รอผู้เล่นตัดสินใจ
+    Ask,
+    /// จบเรื่องแล้ว ไปดาวดวงอื่นได้
+    Done,
 }
 
 pub fn hud(g: &Game, debug: bool) -> Hud {
@@ -32,6 +62,19 @@ pub fn hud(g: &Game, debug: bool) -> Hud {
         group: g.group,
         fps: if debug { g.fps.round() as i32 } else { 0 },
         drawn: if debug { g.drawn } else { 0 },
+        planet: g.world.life.planet,
+        letters: g.world.life.letters.iter().map(|l| l.id).collect(),
+        chores: (g.world.life.deeds.iter())
+            .map(|d| Chore { id: d.id, text: d.text(), child: d.task == Task::Carry, left: d.until - g.world.year })
+            .collect(),
+        foes: g.world.life.foes.iter().map(|f| (f.id, f.kind)).collect(),
+        season: g.world.life.season.map(|s| (s.kind, s.until - g.world.year)),
+        heat: percent(g.world.life.heat),
+        star: match (g.world.star, g.world.life.ending) {
+            (_, Some(_)) => Star::Done,
+            (Some(_), None) => Star::Ask,
+            _ => Star::None,
+        },
     }
 }
 
@@ -89,7 +132,18 @@ pub struct NationCard {
 }
 
 #[derive(Clone, PartialEq)]
+pub struct PersonCard {
+    pub city: Tie,
+    pub nation: Tie,
+    pub color: String,
+    pub age: u8,
+    pub person: folk::Person,
+    pub follow: bool,
+}
+
+#[derive(Clone, PartialEq)]
 pub enum Card {
+    Person(PersonCard),
     City(CityCard),
     Nation(Box<NationCard>),
 }
@@ -118,7 +172,15 @@ fn tie(w: &World, id: u32) -> Option<Tie> {
 
 /// การ์ดของสิ่งที่เลือกอยู่ ถ้าเมืองหายไปแล้วจะเปลี่ยนไปแสดงอาณาจักรของเมืองนั้น
 pub fn card(g: &mut Game, last: Option<&Card>) -> Option<Card> {
+    if let Some(Pick::Person(id, k)) = g.pick {
+        if let Some(p) = person(g, id, k) {
+            return Some(Card::Person(p));
+        }
+        // คนนี้ย้ายไปแล้ว ดูเมืองของเขาแทน
+        g.pick = Some(Pick::City(id));
+    }
     match g.pick? {
+        Pick::Person(..) => None,
         Pick::City(id) => {
             if let Some(c) = city(&g.world, id) {
                 return Some(Card::City(c));
@@ -138,6 +200,100 @@ pub fn card(g: &mut Game, last: Option<&Card>) -> Option<Card> {
         }
         Pick::Nation(id) => nation(&g.world, id).map(|n| Card::Nation(Box::new(n))),
     }
+}
+
+fn person(g: &Game, id: u32, k: i32) -> Option<PersonCard> {
+    let (w, c) = (&g.world, g.world.city(id)?);
+    let n = w.nation(c.nation)?;
+    (k < g.crowd(id)).then(|| PersonCard {
+        city: Tie { id, name: c.name.clone() },
+        nation: Tie { id: n.id, name: n.title() },
+        color: css(n.color),
+        age: n.age,
+        person: folk::person(w, c, k),
+        follow: g.follow,
+    })
+}
+
+#[derive(Clone, PartialEq)]
+pub struct LetterCard {
+    pub id: u32,
+    pub title: String,
+    pub body: String,
+    pub from: String,
+    pub looks: [f32; 4],
+    pub color: String,
+    pub age: u8,
+    /// ข้อความ ราคา คำสัญญาที่ตามมา และแต้มพอหรือไม่
+    pub options: Vec<(String, i32, Option<String>, bool)>,
+}
+
+pub fn letter(w: &World, id: u32) -> Option<LetterCard> {
+    let l = w.letter(id)?;
+    let n = w.nation(w.city(l.city)?.nation)?;
+    let options = l.options().into_iter();
+    Some(LetterCard {
+        id,
+        title: l.title().to_string(),
+        body: l.body(),
+        from: l.from(),
+        looks: [1, 2, 3, 4].map(|k| hash2(3000 + k, id as i32, l.city as i32)),
+        color: css(n.color),
+        age: n.age,
+        options: options.map(|c| (c.label, c.cost as i32, c.task, w.devotion >= c.cost)).collect(),
+    })
+}
+
+/// จดหมายจากยานลำแรก
+pub fn farewell(w: &World) -> Option<(String, String)> {
+    let (year, crew) = w.star?;
+    let n = w.nation(crew)?;
+    Some((n.title(), format!("เขียนจากวงโคจร ปีที่ {year}")))
+}
+
+#[derive(Clone, PartialEq)]
+pub struct EndCard {
+    pub end: End,
+    pub title: &'static str,
+    pub crew: String,
+    pub facts: Vec<(&'static str, String)>,
+    pub ages: Vec<(i32, String)>,
+    pub past: Vec<String>,
+}
+
+pub fn ending(w: &World) -> Option<EndCard> {
+    let (_, end) = w.life.ending?;
+    let l = &w.life.ledger;
+    let total: u32 = l.casts.iter().sum();
+    let mut facts = vec![
+        ("เวลาที่เฝ้าดู", format!("{} ปี", w.year)),
+        ("ผู้คนตอนนี้", format!("{} คน ใน {} เมือง", people(w.population()), w.cities.len())),
+        ("อาณาจักรที่ล่มสลาย", w.nations.iter().filter(|n| n.fall.is_some()).count().to_string()),
+        ("ปาฏิหาริย์", format!("{total} ครั้ง")),
+    ];
+    let most = l.casts.iter().enumerate().max_by_key(|c| c.1).filter(|c| *c.1 > 0);
+    if let Some((k, n)) = most {
+        facts.push(("พลังที่ใช้บ่อยสุด", format!("{} {n} ครั้ง", Power::ALL[k].name())));
+    }
+    facts.push(("จดหมาย", format!("ตอบ {} เมิน {}", l.answered, l.ignored)));
+    facts.push(("คำสัญญา", format!("รักษา {} ผิด {}", l.kept, l.broken)));
+    if l.carried > 0 {
+        facts.push(("คนที่ถูกหยิบ", format!("{} คน ตกน้ำ {}", l.carried, l.drowned)));
+    }
+    if l.slain > 0 {
+        facts.push(("สัตว์ร้ายที่ปราบ", l.slain.to_string()));
+    }
+    let ages = w.events.iter().filter(|e| e.kind == EventKind::Age && e.weight == 3);
+    Some(EndCard {
+        end,
+        title: w.god_title(),
+        crew: w.star.and_then(|s| w.nation(s.1)).map_or(String::new(), |n| n.title()),
+        facts,
+        ages: ages.map(|e| (e.year, e.text.clone())).collect(),
+        past: (w.life.past.iter())
+            .map(|p| format!("{} {} ปี {} ส่ง{}ขึ้นฟ้า", p.planet.name(), p.years, p.title, p.crew))
+            .collect(),
+    })
 }
 
 fn city(w: &World, id: u32) -> Option<CityCard> {
@@ -167,6 +323,9 @@ fn city(w: &World, id: u32) -> Option<CityCard> {
     }
     if w.beasts.iter().any(|b| (b.x - c.x as f32).hypot(b.y - c.y as f32) < 9.0) {
         troubles.push("มังกรอยู่ใกล้");
+    }
+    if w.life.foes.iter().any(|f| (f.x - c.x as f32).hypot(f.y - c.y as f32) < 9.0) {
+        troubles.push("มีตัวอันตรายอยู่ใกล้");
     }
     Some(CityCard {
         id,

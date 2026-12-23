@@ -20,6 +20,7 @@ uniform vec4 u_cam;                 // มุมซ้ายบน x y, ช่�
 uniform float u_time;
 uniform vec4 u_brush;               // x y รัศมี ชนิด (0 ไม่มี 1 ใช้ได้ 2 ใช้ไม่ได้)
 uniform float u_borders;
+uniform vec4 u_sky;                 // หิมะ, ดอกไม้, โลกร้อน, ดาว (0 เขียว 1 น้ำแข็ง 2 ลาวา 3 สมุทร)
 out vec4 color;
 
 const float SEA = 0.4;
@@ -97,6 +98,28 @@ void main() {
     float wave = fract(shore * 0.55 + u_time * 0.16 + patchy * 0.7);
     if (shore < 1.5 && wave > 0.80 && grain > 0.12) c = mix(c, vec3(0.90,0.96,0.96), 0.75 - shore * 0.3);
     if (shore < 0.16) c = vec3(0.86,0.94,0.92);
+    if (u_sky.w > 2.5) c *= vec3(0.72,1.10,1.06);
+    else if (u_sky.w > 1.5) {
+      // ทะเลลาวา: แผ่นเปลือกดำลอยบนหินหลอม
+      vec2 flow = p * 0.62 + vec2(u_time * 0.035, u_time * 0.02) + bend * 0.8;
+      float crust = abs(noise(flow) - 0.5) + abs(noise(flow * 2.3 + 9.0) - 0.5) * 0.5;
+      float heat = 1.0 - smoothstep(0.02, 0.24, crust);
+      heat = max(heat, 1.0 - smoothstep(0.0, 1.3, shore)) * (0.86 + 0.14 * sin(u_time * 1.4 + patchy * 9.0));
+      c = mix(vec3(0.17,0.075,0.075), vec3(0.72,0.17,0.06), smoothstep(0.0, 0.5, heat));
+      c = mix(c, vec3(1.0,0.62,0.18), smoothstep(0.45, 0.9, heat));
+      c = mix(c, vec3(1.0,0.90,0.52), smoothstep(0.92, 1.0, heat));
+    } else if (u_sky.w > 0.5) {
+      c = mix(c, vec3(0.42,0.62,0.74), 0.30);
+      // แพน้ำแข็งลอย
+      float floe = noise(p * 0.55 + vec2(u_time * 0.02, 0.0)) * 0.75 + noise(p * 1.9 + 31.0) * 0.25;
+      float edge = 0.60 + 0.10 * step(0.42, deep);
+      if (floe > edge) c = mix(vec3(0.86,0.93,0.97), vec3(0.76,0.87,0.94), step(0.55, patchy));
+      else if (floe > edge - 0.018) c = vec3(0.60,0.77,0.86);
+    }
+    if (u_sky.x > 0.0 && u_sky.w < 1.5) {
+      float ice = (1.0 - smoothstep(0.0, 7.0, shore)) * u_sky.x;
+      if (noise(p * 1.7 + 5.0) < ice * 0.9) c = mix(c, vec3(0.84,0.92,0.97), 0.8);
+    }
   } else {
     uint biome = land.r & 15u;
     uint use = land.r >> 4;
@@ -107,7 +130,8 @@ void main() {
     float wood = float(land.b) / 255.0;
     float canopy = smoothstep(0.05, 0.14, px) * step(noise(p * 2.6), wood * 0.9);
     c = mix(c, c * vec3(0.62,0.74,0.62), canopy);
-    if (e < SEA + 0.011 && biome != 9u && biome != 7u) c = mix(vec3(0.910,0.843,0.639), vec3(0.867,0.784,0.561), step(0.5, grain));
+    bool icy = u_sky.w > 0.5 && u_sky.w < 1.5;
+    if (e < SEA + 0.011 && biome != 9u && biome != 7u) c = icy ? mix(vec3(0.78,0.86,0.91), vec3(0.70,0.80,0.87), step(0.5, grain)) : mix(vec3(0.910,0.843,0.639), vec3(0.867,0.784,0.561), step(0.5, grain));
 
     ivec2 cell = ivec2(floor(p));
     uvec4 here = texelFetch(u_land, inside(cell), 0);
@@ -131,6 +155,31 @@ void main() {
     c = boost < 0.0
       ? mix(c, mix(vec3(0.753,0.651,0.427), vec3(0.231,0.188,0.180), smoothstep(0.75, 1.0, -boost)), min(-boost * 1.05, 0.92))
       : mix(c, vec3(0.361,0.659,0.263), boost * 0.42);
+
+    // ดาวลาวาเป็นดินเถ้าภูเขาไฟ
+    if (u_sky.w > 1.5 && u_sky.w < 2.5) {
+      c = mix(c, dot(c, vec3(0.34,0.48,0.18)) * vec3(1.02,0.86,0.80), 0.55);
+      float vein = abs(noise(p * 0.8 + 60.0) - 0.5);
+      if (vein < 0.012 && biome != 9u) c = mix(c, vec3(1.0,0.45,0.14), 0.75);
+    }
+    // ดาวน้ำแข็งมีหิมะคลุมถาวรนอกโอเอซิส
+    float frost = icy ? (biome > 6u ? 0.86 : 0.24) : 0.0;
+    frost = max(frost, u_sky.x);
+    if (frost > 0.0) {
+      float fall = noise(p * 0.7 + 21.0) * 0.6 + noise(p * 3.1) * 0.4;
+      float cover = smoothstep(0.0, 0.22, frost * 1.15 - fall);
+      c = mix(c, mix(vec3(0.90,0.93,0.96), vec3(0.82,0.87,0.93), step(0.6, grain)), cover * 0.84);
+    }
+    if (u_sky.y > 0.0 && biome != 9u && biome != 4u && biome != 11u) {
+      c = mix(c, c * vec3(1.05,1.06,0.94), u_sky.y);
+      float bed = noise(p * 0.9 + 77.0);
+      float flower = hash(ivec2(floor(p * 8.0)) + 3);
+      vec3 petal = hash(ivec2(floor(p * 0.7))) > 0.5 ? vec3(1.0,0.66,0.80) : vec3(1.0,0.88,0.42);
+      if (flower > 1.0 - 0.26 * u_sky.y * smoothstep(0.42, 0.7, bed)) c = mix(c, petal, 0.9 * (1.0 - smoothstep(0.1, 0.3, px)));
+      c = mix(c, petal, 0.24 * u_sky.y * smoothstep(0.55, 0.75, bed) * smoothstep(0.06, 0.2, px));
+    }
+    // โลกร้อน: หญ้าเหลืองกรอบ
+    if (u_sky.z > 0.0 && u_sky.w < 0.5) c = mix(c, c * vec3(1.12,0.98,0.74), min(u_sky.z * 1.1, 0.8));
 
     float light = height(q - 0.7) - height(q + 0.7);
     light = floor(light * 34.0 + 0.5) / 34.0;
@@ -178,6 +227,9 @@ void main() {
   float cloud = noise(p * 0.045 + vec2(u_time * 0.012, u_time * 0.005)) * 0.7 + noise(p * 0.13 + u_time * 0.02) * 0.3;
   c *= 1.0 - 0.13 * smoothstep(0.58, 0.66, cloud);
 
+  // ควันอุตสาหกรรมคลุมฟ้า
+  c = mix(c, vec3(0.62,0.52,0.40), u_sky.z * 0.14 * smoothstep(0.3, 0.7, noise(p * 0.03 + vec2(u_time * 0.01, 0.0))));
+
   if (u_brush.w > 0.0) {
     float d = abs(length(raw - u_brush.xy) - u_brush.z);
     float dash = step(0.35, fract(atan(raw.y - u_brush.y, raw.x - u_brush.x) * 4.0 + u_time * 0.4));
@@ -194,7 +246,7 @@ pub struct Terrain {
     program: glow::Program,
     vao: glow::VertexArray,
     textures: [glow::Texture; 3],
-    uniforms: [Option<glow::UniformLocation>; 4],
+    uniforms: [Option<glow::UniformLocation>; 5],
     seen: Option<u32>,
 }
 
@@ -207,7 +259,8 @@ impl Terrain {
             for (i, name) in ["u_height", "u_land", "u_owner"].iter().enumerate() {
                 gl.uniform_1_i32(gl.get_uniform_location(program, name).as_ref(), i as i32);
             }
-            let uniforms = ["u_cam", "u_time", "u_brush", "u_borders"].map(|n| gl.get_uniform_location(program, n));
+            let uniforms =
+                ["u_cam", "u_time", "u_brush", "u_borders", "u_sky"].map(|n| gl.get_uniform_location(program, n));
             Ok(Terrain { program, vao: gl.create_vertex_array()?, textures, uniforms, seen: None })
         }
     }
@@ -251,7 +304,7 @@ impl Terrain {
         upload(2, glow::RGBA8, glow::RGBA, glow::UNSIGNED_BYTE, &owner);
     }
 
-    pub fn draw(&self, gl: &Gl, cam: &Camera, time: f32, brush: [f32; 4], borders: bool) {
+    pub fn draw(&self, gl: &Gl, cam: &Camera, time: f32, brush: [f32; 4], borders: bool, sky: [f32; 4]) {
         unsafe {
             gl.use_program(Some(self.program));
             for (i, t) in self.textures.iter().enumerate() {
@@ -259,11 +312,12 @@ impl Terrain {
                 gl.bind_texture(glow::TEXTURE_2D, Some(*t));
             }
             let (x, y) = cam.to_world(0.0, 0.0);
-            let [u_cam, u_time, u_brush, u_borders] = &self.uniforms;
+            let [u_cam, u_time, u_brush, u_borders, u_sky] = &self.uniforms;
             gl.uniform_4_f32(u_cam.as_ref(), x, y, 1.0 / cam.zoom, cam.height);
             gl.uniform_1_f32(u_time.as_ref(), time);
             gl.uniform_4_f32(u_brush.as_ref(), brush[0], brush[1], brush[2], brush[3]);
             gl.uniform_1_f32(u_borders.as_ref(), borders as u8 as f32);
+            gl.uniform_4_f32(u_sky.as_ref(), sky[0], sky[1], sky[2], sky[3]);
             gl.bind_vertex_array(Some(self.vao));
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }

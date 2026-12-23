@@ -2,6 +2,8 @@
 
 pub mod art;
 mod camera;
+pub mod folk;
+pub mod narrator;
 mod pace;
 mod paint;
 pub mod town;

@@ -1,6 +1,6 @@
 //! ไอคอนพิกเซลของพลังทั้ง 40 วาดเป็น SVG
 
-use gw_world::Power;
+use gw_world::{Planet, Power};
 use leptos::prelude::*;
 
 fn rows(p: Power) -> [&'static str; 11] {
@@ -563,4 +563,391 @@ pub fn power_icon(p: Power) -> impl IntoView {
         .map(|(x, y, fill)| view! { <rect x=x y=y width="1.02" height="1.02" fill=fill /> })
         .collect();
     view! { <svg viewBox="0 0 11 11" aria-hidden="true">{dots}</svg> }
+}
+
+/// ภาพพิกเซลขนาดเท่าไรก็ได้ ใช้ชุดสีเดียวกับไอคอนพลัง `c` คือสีที่ส่งเข้ามา
+fn pixels(rows: Vec<String>, class: &'static str, color: String) -> impl IntoView {
+    let (w, h) = (rows.first().map_or(0, |r| r.chars().count()), rows.len());
+    let dots = rows.into_iter().enumerate().flat_map(|(y, row)| {
+        // จุดสีเดียวกันที่ติดกันรวมเป็นแท่งเดียว
+        let mut runs: Vec<(char, usize, usize)> = vec![];
+        for (x, c) in row.chars().enumerate() {
+            match runs.last_mut() {
+                Some(r) if r.0 == c => r.2 += 1,
+                _ => runs.push((c, x, 1)),
+            }
+        }
+        runs.into_iter().map(move |(c, x, n)| (c, x, y, n)).collect::<Vec<_>>()
+    });
+    let dots = dots.filter_map(|(c, x, y, n)| {
+        let fill = if c == 'c' { color.clone() } else { shade(c)?.to_string() };
+        Some(view! { <rect x=x y=y width=n height="1.02" fill=fill /> })
+    });
+    view! {
+        <svg class=class viewBox=format!("0 0 {w} {h}") aria-hidden="true" shape-rendering="crispEdges">
+            {dots.collect::<Vec<_>>()}
+        </svg>
+    }
+}
+
+/// สีของภาพประกอบ ต่างจากสีไอคอนพลัง
+fn shade(c: char) -> Option<&'static str> {
+    Some(match c {
+        // นกฮูก
+        'b' => "#6b4a2e",
+        'B' => "#8f6a42",
+        't' => "#d9b98a",
+        'w' => "#fff8e6",
+        'k' => "#17140f",
+        'o' => "#f2a93b",
+        'q' => "#e9eef0",
+        // ผิว ผม
+        '1' => "#f3cfa6",
+        '2' => "#dfa878",
+        '3' => "#b87b4e",
+        '4' => "#80502f",
+        '5' => "#2a211b",
+        '6' => "#5e3a22",
+        '7' => "#c98b3a",
+        '8' => "#b9b4a8",
+        '9' => "#8c3b2a",
+        'e' => "#1b1712",
+        'm' => "#8e3f34",
+        // ของใช้
+        'g' => "#f2c84b",
+        'G' => "#a97f22",
+        'r' => "#e8644a",
+        'R' => "#9c352a",
+        's' => "#9aa7b0",
+        'S' => "#5f6c76",
+        'l' => "#8fbf5a",
+        'L' => "#5c8a3a",
+        'i' => "#bfe6f5",
+        'I' => "#7fb6d8",
+        'p' => "#f49ac1",
+        'u' => "#2f6fa8",
+        'U' => "#1d4b7a",
+        'x' => "#3a1a16",
+        'v' => "#ff8a3c",
+        'V' => "#c9421f",
+        'a' => "#ece7da",
+        'A' => "#c9bf9f",
+        _ => return None,
+    })
+}
+
+fn art(rows: &[&str], class: &'static str) -> impl IntoView + use<> {
+    pixels(rows.iter().map(|r| r.to_string()).collect(), class, String::new())
+}
+
+pub fn owl_icon() -> impl IntoView {
+    art(
+        &[
+            "..b........b..",
+            "..bb......bb..",
+            "..bBBBBBBBBb..",
+            ".bBwwwBBwwwBb.",
+            ".bwwwwwwwwwwb.",
+            ".bwkkwoowkkwb.",
+            ".bwkkwoowkkwb.",
+            ".bBwwwoowwwBb.",
+            ".bBBttttttBBbq",
+            ".bBttbttbttBqw",
+            ".bBtbttbttbqwb",
+            ".bBttbttbttqBb",
+            "..bBttttttBBb.",
+            "...oo.bb.oo...",
+        ],
+        "owl-face",
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mark {
+    Letter,
+    Promise,
+    Child,
+    Snow,
+    Flower,
+    Heat,
+    Wolves,
+    Vine,
+    Saucer,
+    Star,
+}
+
+pub fn mark(m: Mark) -> impl IntoView {
+    let rows: &[&str] = match m {
+        Mark::Letter => &[
+            "AAAAAAAAAAA",
+            "AaaaaaaaaaA",
+            "AAaaaaaaaAA",
+            "AaAaaaaaAaA",
+            "AaaAarraAaA",
+            "AaaaArrAaaA",
+            "AaaaaaaaaaA",
+            "AAAAAAAAAAA",
+        ],
+        Mark::Promise => &[
+            "...aaaaaaa.",
+            "..aAAaAAAa.",
+            "..aaaaaaaa.",
+            "..aAAAaAaa.",
+            "..aaaaaaaa.",
+            "..aAAaarra.",
+            "..aaaarrrr.",
+            ".aaaaaarr..",
+        ],
+        Mark::Child => &[
+            "....666....",
+            "...61116...",
+            "...1e1e1...",
+            "...11m11...",
+            "....111....",
+            "..grrrrrg..",
+            "....rrr....",
+            "....6.6....",
+        ],
+        Mark::Snow => &[
+            ".....i.....",
+            ".i...i...i.",
+            "..i..i..i..",
+            "...iiiii...",
+            "iiiiiiiiiii",
+            "...iiiii...",
+            "..i..i..i..",
+            ".i...i...i.",
+            ".....i.....",
+        ],
+        Mark::Flower => &[
+            "....pp.....",
+            "..ppppp....",
+            "..ppggpp...",
+            "..ppggpp...",
+            "...pppp....",
+            "....l..ll..",
+            "..l.l.ll...",
+            "...lll.....",
+            "....l......",
+        ],
+        Mark::Heat => &[
+            ".....v.....",
+            "....vv..v..",
+            "...vvv.vv..",
+            "..vvgvvvv..",
+            "..vggvgvv..",
+            ".vvgggggvv.",
+            ".vggaaggvv.",
+            "..vggaggv..",
+            "...vvvvv...",
+        ],
+        Mark::Wolves => &[
+            ".S.......S.",
+            ".SS.....SS.",
+            ".SsS...SsS.",
+            ".SssSSSssS.",
+            ".SsgssssgS.",
+            "..SssssssS.",
+            "...SsssS...",
+            "....SkS....",
+        ],
+        Mark::Vine => &[
+            "....pp.....",
+            "...p..p....",
+            "...p.......",
+            "...pp......",
+            "....ppp....",
+            "..p...pp...",
+            "..pp.ppp...",
+            ".bbppppbbb.",
+        ],
+        Mark::Saucer => &[
+            "...........",
+            "....iii....",
+            "...iiiii...",
+            "..sssssss..",
+            ".sgsgsgsgs.",
+            "..SSSSSSS..",
+            "....l.l....",
+            "...l...l...",
+        ],
+        Mark::Star => &[
+            ".....g.....",
+            "....ggg....",
+            "....ggg....",
+            "ggggggggggg",
+            ".ggggggggg.",
+            "..ggggggg..",
+            "..ggg.ggg..",
+            ".gg.....gg.",
+        ],
+    };
+    art(rows, "mark")
+}
+
+/// หน้าคนในการ์ดและจดหมาย
+pub fn portrait(looks: [f32; 4], color: String, age: u8) -> impl IntoView {
+    let pick = |k: usize, n: usize| ((looks[k] * n as f32) as usize).min(n - 1);
+    let skin = ['1', '2', '3', '4'][pick(0, 4)];
+    let hair = ['5', '6', '7', '8', '9'][pick(1, 5)];
+    let base: [&str; 13] = match pick(2, 5) {
+        0 => [
+            "............",
+            "...hhhhhh...",
+            "..hhhhhhhh..",
+            "..hhssssshh.",
+            "..hssssssh..",
+            "..sesssses..",
+            "..ssssssss..",
+            "..sssmmsss..",
+            "...ssssss...",
+            "....ssss....",
+            "..cccccccc..",
+            ".cccccccccc.",
+            ".cccccccccc.",
+        ],
+        1 => [
+            "...hhhhhh...",
+            "..hhhhhhhh..",
+            ".hhhhhhhhhh.",
+            ".hhssssshhh.",
+            ".hhsssssshh.",
+            ".hhesssseHh.",
+            ".hhsssssshh.",
+            ".hhssmmsshh.",
+            ".hh.ssss.hh.",
+            ".hh.ssss.hh.",
+            "..cccccccc..",
+            ".cccccccccc.",
+            ".cccccccccc.",
+        ],
+        2 => [
+            "............",
+            "...ssssss...",
+            "..ssssssss..",
+            "..ssssssss..",
+            "..hssssssh..",
+            "..sesssses..",
+            "..ssssssss..",
+            "..hhsmmshh..",
+            "..hhhhhhhh..",
+            "...hhhhhh...",
+            "..ccchhccc..",
+            ".cccccccccc.",
+            ".cccccccccc.",
+        ],
+        3 => [
+            "....hhhh....",
+            "....hhhh....",
+            "..hhhhhhhh..",
+            "..hhhssshh..",
+            "..hssssssh..",
+            "..sesssses..",
+            "..ssssssss..",
+            "..sssmmsss..",
+            "...ssssss...",
+            "....ssss....",
+            "..cccccccc..",
+            ".cccccccccc.",
+            ".cccccccccc.",
+        ],
+        _ => [
+            "...h.hh.h...",
+            "..hhhhhhhh..",
+            "..hhhhhhhhh.",
+            ".hhshsshsh..",
+            "..hssssssh..",
+            "..sesssses..",
+            "..ssssssss..",
+            "..ssmmmmss..",
+            "...ssssss...",
+            "....ssss....",
+            "..cccccccc..",
+            ".cccccccccc.",
+            ".cccccccccc.",
+        ],
+    };
+    let mut rows: Vec<String> = base.iter().map(|r| r.replace('H', "h")).collect();
+    let mut put = |y: usize, text: &str| {
+        rows[y] = rows[y].chars().zip(text.chars()).map(|(a, b)| if b == '.' { a } else { b }).collect();
+    };
+    if looks[3] > 0.45 {
+        match age {
+            // ผ้าคาดหัวกับขนนก
+            0 => {
+                put(0, ".......a....");
+                put(1, ".......a....");
+                put(2, "..rrrrrrrr..");
+            }
+            // หมวกสาน
+            1 => {
+                put(0, "....gggg....");
+                put(1, "...gGgGgg...");
+                put(2, ".GGGGGGGGGG.");
+            }
+            // หมวกเหล็ก
+            2..=4 => {
+                put(0, ".....rr.....");
+                put(1, "...qqqqqq...");
+                put(2, "..qqqqqqqqq.");
+                put(3, "..SSSSSSSS..");
+            }
+            // หมวกเบเรต์
+            5 => {
+                put(0, "...RRRRRR...");
+                put(1, "..RRRRRRRRR.");
+                put(2, "..RRRRRRRR..");
+            }
+            // หมวกทรงสูง
+            6 => {
+                put(0, "...kkkkkk...");
+                put(1, "...kkkkkk...");
+                put(2, "...rrrrrr...");
+                put(3, ".kkkkkkkkkk.");
+            }
+            // หูฟัง
+            _ => {
+                put(1, "...SSSSSS...");
+                put(4, ".S........S.");
+                put(5, ".u........u.");
+                put(6, ".S........S.");
+            }
+        }
+    }
+    let rows = rows.into_iter().map(|r| r.replace('s', &skin.to_string()).replace('h', &hair.to_string()));
+    pixels(rows.collect(), "face", color)
+}
+
+/// ภาพดาวแต่ละดวงในแผนที่ดาว
+pub fn planet_icon(p: Planet) -> impl IntoView {
+    let (sea, deep, land, high) = match p {
+        Planet::Green => ('I', 'u', 'l', 'L'),
+        Planet::Ice => ('i', 'I', 'a', 'q'),
+        Planet::Lava => ('v', 'V', 'x', 'k'),
+        Planet::Ocean => ('u', 'U', 'l', 'g'),
+    };
+    let size = 23i32;
+    let rows = (0..size).map(|y| {
+        (0..size)
+            .map(|x| {
+                let (dx, dy) = (x as f32 - 11.0, y as f32 - 11.0);
+                let r = dx.hypot(dy);
+                if r > 11.3 {
+                    return '.';
+                }
+                let (fx, fy) = (x as f32 * 0.19 + p as i32 as f32 * 9.3, y as f32 * 0.23);
+                let v = gw_world::rng::fbm(77, fx, fy, 3);
+                let dry = if p == Planet::Ocean { 0.64 } else { 0.5 };
+                let shadow = dx + dy > 9.0;
+                match (v > dry, v > dry + 0.1, shadow) {
+                    (_, true, _) => high,
+                    (true, _, false) => land,
+                    (true, _, true) => high,
+                    (_, _, true) => deep,
+                    _ => sea,
+                }
+            })
+            .collect::<String>()
+    });
+    pixels(rows.collect(), "planet", String::new())
 }

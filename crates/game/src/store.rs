@@ -1,6 +1,6 @@
 //! บันทึกโลกลงเบราว์เซอร์ 3 ช่อง และการตั้งค่า
 
-use gw_world::{LoadError, World, people, tech::AGES};
+use gw_world::{LoadError, Planet, World, people, tech::AGES};
 use web_sys::Storage;
 
 pub const SLOTS: usize = 3;
@@ -49,7 +49,10 @@ pub fn summary(slot: usize) -> Option<String> {
 pub fn save(slot: usize, world: &World) -> Result<(), &'static str> {
     let full = "บันทึกไม่ได้ พื้นที่ของเบราว์เซอร์เต็มหรือถูกปิดไว้";
     let s = storage().ok_or(full)?;
-    let about = format!("ปีที่ {} · {} · {} คน", world.year, AGES[world.age() as usize], people(world.population()));
+    let place =
+        if world.life.planet == Planet::Green { "".into() } else { format!("{} · ", world.life.planet.name()) };
+    let folk = people(world.population());
+    let about = format!("{place}ปีที่ {} · {} · {folk} คน", world.year, AGES[world.age() as usize]);
     s.set_item(&format!("genesis.{slot}"), &encode(&world.to_bytes())).map_err(|_| full)?;
     s.set_item(&format!("genesis.{slot}.about"), &about).map_err(|_| full)
 }

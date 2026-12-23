@@ -6,7 +6,7 @@ use crate::gl::Quad;
 use gw_view::Camera;
 use gw_view::art::{Art, Sprite};
 use gw_world::rng::Rng;
-use gw_world::{Charm, Power, World};
+use gw_world::{Charm, FoeKind, Power, SeasonKind, World};
 use std::f32::consts::TAU;
 
 /// ละอองหนึ่งเม็ด อายุติดลบคือยังไม่ถึงเวลาปรากฏ
@@ -184,6 +184,107 @@ impl Fx {
         for _ in 0..90 {
             let (a, d) = (self.rng.between(0.0, TAU), self.rng.between(0.0, 5.0));
             self.smoke(art, x + a.cos() * d, y + a.sin() * d * 0.8, [70, 60, 60], 1.6, 3.4);
+        }
+    }
+
+    /// หัวใจลอยขึ้นรอบจุดหนึ่ง
+    pub fn hearts(&mut self, art: &Art, x: f32, y: f32, n: usize, wait: f32) {
+        for _ in 0..n {
+            let (dx, dy) = self.inside(1.5);
+            let v = [self.rng.between(-0.2, 0.2), 0.0, self.rng.between(0.8, 2.0)];
+            let (late, life) = (wait + self.rng.between(0.0, 0.7), self.rng.between(0.9, 1.7));
+            let m = Mote::new(art.heart, x + dx, y + dy, 0.4).fly(v, 0.0).after(late).life(life);
+            self.push(m.size(0.8, 0.3));
+        }
+    }
+
+    /// ศรกามเทพปักลงสองเมือง
+    pub fn cupid(&mut self, art: &Art, spots: &[(f32, f32)]) {
+        for (k, &(x, y)) in spots.iter().enumerate() {
+            let wait = k as f32 * 0.35;
+            for back in 0..6 {
+                let late = wait + back as f32 * 0.03;
+                let m = Mote::new(art.arrow, x - 7.0, y, 5.0).fly([10.0, 0.0, -7.0], 0.0).after(late).life(0.7);
+                self.push(m.size(1.3 - back as f32 * 0.2, 0.0).color([255; 3], 1.0 - back as f32 * 0.15));
+            }
+            self.hearts(art, x, y, 26, wait + 0.65);
+            let m = Mote::new(art.glow, x, y, 0.4).after(wait + 0.65).life(1.4).size(2.2, 0.6);
+            self.push(m.color([255, 130, 170], 0.9).bright(true));
+        }
+    }
+
+    pub fn splash(&mut self, art: &Art, x: f32, y: f32, hot: bool) {
+        let color = if hot { [255, 150, 60] } else { [200, 232, 250] };
+        self.burst(art.puff, (x, y), 34, 3.6, 0.35, color, 0.9);
+        for k in 0..14 {
+            let a = k as f32 / 14.0 * TAU;
+            let m = Mote::new(art.puff, x, y, 0.05).fly([a.cos() * 1.5, a.sin(), 0.0], 0.0).life(0.9);
+            self.push(m.size(0.4, 0.4).color(if hot { EMBER } else { FOAM }, 0.8));
+        }
+    }
+
+    /// ฝุ่นตอนวางหรือกระแทกพื้น
+    pub fn thud(&mut self, art: &Art, x: f32, y: f32, hard: bool) {
+        let n = if hard { 22 } else { 8 };
+        for k in 0..n {
+            let a = k as f32 / n as f32 * TAU;
+            let speed = if hard { 2.4 } else { 1.0 };
+            let m = Mote::new(art.puff, x, y, 0.05).fly([a.cos() * speed, a.sin() * speed * 0.7, 0.3], 0.0);
+            self.push(m.life(0.6).size(0.35, 0.5).color([206, 186, 150], 0.7));
+        }
+        if hard {
+            self.shake = self.shake.max(0.2);
+        }
+    }
+
+    /// พลุเหนือเมือง `n` ลูก
+    pub fn fireworks(&mut self, art: &Art, x: f32, y: f32, n: usize) {
+        const COLORS: [[u8; 3]; 6] =
+            [[255, 214, 90], [255, 110, 110], [120, 210, 255], [170, 255, 150], [255, 150, 230], [255, 255, 255]];
+        for k in 0..n {
+            let (dx, dy) = self.inside(3.0);
+            let (wait, high) = (k as f32 * 0.34 + self.rng.f32() * 0.2, self.rng.between(3.6, 6.4));
+            let color = COLORS[self.rng.range(0, 6) as usize];
+            for t in 0..9 {
+                let z = high * t as f32 / 9.0;
+                let m = Mote::new(art.spark, x + dx, y + dy, z).after(wait + t as f32 * 0.05).life(0.3);
+                self.push(m.size(0.7, -0.4).color([255, 230, 170], 1.0).bright(true));
+            }
+            for b in 0..44 {
+                let a = b as f32 / 44.0 * TAU;
+                let speed = self.rng.between(1.6, 3.4);
+                let v = [a.cos() * speed, 0.0, a.sin() * speed];
+                let m = Mote::new(art.spark, x + dx, y + dy, high).fly(v, 1.6).after(wait + 0.45);
+                let life = self.rng.between(0.8, 1.5);
+                self.push(m.life(life).size(0.9, -0.4).color(color, 1.0).bright(true));
+            }
+            let m = Mote::new(art.glow, x + dx, y + dy, high).after(wait + 0.45).life(0.5).size(2.4, 0.5);
+            self.push(m.color(color, 0.7).bright(true));
+        }
+    }
+
+    /// สัตว์ร้ายสิ้นฤทธิ์
+    pub fn crash(&mut self, art: &Art, x: f32, y: f32, color: [u8; 3]) {
+        self.shake = self.shake.max(0.5);
+        self.flash(art, x, y, 3.4, color, 0.7);
+        self.burst(art.spark, (x, y), 60, 5.0, 1.0, color, 1.1);
+        self.smokes(art, (x, y), 1.2, 26, [84, 76, 84], 1.4, 2.4);
+    }
+
+    /// หิมะหรือกลีบดอกไม้โปรยทั่วจอ ขนาดบนจอเท่ากันทุกระยะซูม
+    pub fn weather(&mut self, art: &Art, cam: &Camera, kind: SeasonKind, ratio: f32, dt: f32) {
+        let (wide, tall) = (cam.width / cam.zoom, cam.height / cam.zoom);
+        let snow = kind == SeasonKind::Winter;
+        let area = cam.width * cam.height / (ratio * ratio) / 1.0e6;
+        let px = 16.0 * ratio / cam.zoom * if snow { 1.7 } else { 1.9 };
+        for _ in 0..self.count(dt * area * if snow { 150.0 } else { 34.0 }) {
+            let (x, y) = (cam.x + self.rng.between(-0.6, 0.6) * wide, cam.y + self.rng.between(-0.6, 0.6) * tall);
+            let drift = self.rng.between(0.02, 0.07) * wide.min(tall);
+            let life = self.rng.between(2.0, 3.6);
+            let v = [drift * self.rng.between(-0.3, 1.0), drift * if snow { 1.7 } else { 0.9 }, 0.0];
+            let size = px * self.rng.between(0.7, if snow { 1.7 } else { 2.2 });
+            let sprite = if snow { art.flake } else { art.petal };
+            self.push(Mote::new(sprite, x, y, 0.0).fly(v, 0.0).life(life).size(size, 0.0).color([255; 3], 0.9));
         }
     }
 
@@ -708,6 +809,10 @@ impl Fx {
                     self.smokes(art, at, 1.6, k, [92, 48, 132], 1.2, 1.8);
                 }
             }
+        }
+        for f in w.life.foes.iter().filter(|f| f.kind == FoeKind::Vine) {
+            let k = self.count(dt * 7.0);
+            self.smokes(art, (f.x, f.y), 1.1, k, [150, 124, 100], 0.9, 1.2);
         }
         // มังกรที่อยู่เหนือเมืองพ่นไฟต่อเนื่อง
         for b in w.beasts.iter().filter(|b| b.last.is_some()) {

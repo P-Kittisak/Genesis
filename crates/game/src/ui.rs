@@ -2,15 +2,17 @@
 
 use crate::cards::{self, Card, CityCard, Hud, NationCard, Row, Tie};
 use crate::engine::{self, Pick, SPEEDS};
-use crate::icons::power_icon;
+use crate::icons::{planet_icon, power_icon};
+use crate::story::{Chips, OwlTalk, Story, StoryModal, person_card};
 use crate::{input, sound, store};
-use gw_world::{Event, EventKind, Power, World};
+use gw_view::narrator::Topic;
+use gw_world::{Event, EventKind, Planet, Power, World};
 use leptos::html;
 use leptos::prelude::*;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Panel {
+pub enum Panel {
     Nations,
     Chronicle,
     Help,
@@ -19,19 +21,26 @@ enum Panel {
 
 /// สัญญาณที่ทุกส่วนของหน้าจอใช้ร่วมกัน
 #[derive(Clone, Copy)]
-struct Ui {
+pub struct Ui {
     playing: RwSignal<bool>,
-    hud: RwSignal<Hud>,
-    news: RwSignal<Vec<Event>>,
-    card: RwSignal<Option<Card>>,
-    panel: RwSignal<Option<Panel>>,
+    pub hud: RwSignal<Hud>,
+    pub news: RwSignal<Vec<Event>>,
+    pub card: RwSignal<Option<Card>>,
+    pub panel: RwSignal<Option<Panel>>,
+    /// หน้าต่างเรื่องราวที่เปิดอยู่
+    pub story: RwSignal<Option<Story>>,
+    /// กำลังเดินทางข้ามดาว
+    pub warp: RwSignal<bool>,
+    /// คำพูดของอาลักษณ์
+    pub owl: RwSignal<Option<(u32, String)>>,
     rows: RwSignal<Vec<Row>>,
     fallen: RwSignal<bool>,
     tale: RwSignal<Vec<Event>>,
     all_tales: RwSignal<bool>,
-    notice: RwSignal<Option<String>>,
+    /// ข้อความ และเป็นข่าวดีหรือไม่
+    notice: RwSignal<Option<(String, bool)>>,
     debug: RwSignal<bool>,
-    slots: RwSignal<Vec<Option<String>>>,
+    pub slots: RwSignal<Vec<Option<String>>>,
 }
 
 impl Ui {
@@ -52,7 +61,10 @@ impl Ui {
             _ => {}
         }
     }
-    fn refresh_slots(self) {
+    pub fn say(self, text: String, good: bool) {
+        self.notice.set(Some((text, good)));
+    }
+    pub fn refresh_slots(self) {
         self.slots.set((0..store::SLOTS).map(store::summary).collect());
     }
     fn go(self, x: u16, y: u16) {
@@ -62,11 +74,24 @@ impl Ui {
         engine::with(|g| g.pick = Some(Pick::Nation(id)));
     }
     fn enter(self, slot: usize, world: World, fresh: bool) {
-        engine::with(|g| g.enter(world, Some(slot)));
+        let first = !store::flag("taught", false);
+        engine::with(|g| {
+            let planet = world.life.planet;
+            g.enter(world, Some(slot));
+            g.speak(match (fresh, planet) {
+                (false, _) => Topic::Back,
+                (true, Planet::Green) => Topic::Hello,
+                (true, p) => Topic::Arrive(p),
+            });
+            if fresh && first {
+                g.owl.teach();
+            }
+        });
+        self.story.set(None);
         self.news.set(vec![]);
         self.card.set(None);
         self.playing.set(true);
-        self.panel.set((fresh && !store::flag("taught", false)).then_some(Panel::Help));
+        self.panel.set((fresh && first).then_some(Panel::Help));
         store::set_flag("taught", true);
     }
     fn leave(self) {
@@ -76,13 +101,15 @@ impl Ui {
         });
         self.panel.set(None);
         self.card.set(None);
+        self.story.set(None);
+        self.owl.set(None);
         self.playing.set(false);
         self.refresh_slots();
     }
 }
 
 /// ตั้งค่าเฉพาะเมื่อเปลี่ยนจริง
-fn put<T: PartialEq + Send + Sync + 'static>(signal: RwSignal<T>, value: T) {
+pub fn put<T: PartialEq + Send + Sync + 'static>(signal: RwSignal<T>, value: T) {
     if signal.with_untracked(|old| *old != value) {
         signal.set(value);
     }
@@ -96,6 +123,9 @@ pub fn App() -> impl IntoView {
         news: RwSignal::new(vec![]),
         card: RwSignal::new(None),
         panel: RwSignal::new(None),
+        story: RwSignal::new(None),
+        warp: RwSignal::new(false),
+        owl: RwSignal::new(None),
         rows: RwSignal::new(vec![]),
         fallen: RwSignal::new(false),
         tale: RwSignal::new(vec![]),
@@ -116,7 +146,18 @@ pub fn App() -> impl IntoView {
         let result = engine::start(node, move |g| {
             let t = engine::now();
             if let Some(n) = g.notice.take() {
-                ui.notice.set(Some(n));
+                ui.say(n, false);
+            }
+            if let Some(n) = g.cheer.take() {
+                ui.say(n, true);
+            }
+            // หน้าต่างต้องเปิดนอกรอบวาด เพราะตัวเกมยังถูกยืมอยู่
+            if let Some(id) = g.open.take() {
+                set_timeout(move || ui.open_letter(id), std::time::Duration::ZERO);
+            }
+            if g.launched > 9.0 && ui.story.with_untracked(|s| s.is_none()) {
+                g.launched = f32::NEG_INFINITY;
+                set_timeout(move || ui.open_farewell(), std::time::Duration::ZERO);
             }
             if g.slot.is_none() {
                 seen.set(g.world.tally.iter().sum());
@@ -124,6 +165,7 @@ pub fn App() -> impl IntoView {
             }
             if t - quick.get() > 110.0 {
                 quick.set(t);
+                put(ui.owl, g.owl.line.clone());
                 put(ui.hud, cards::hud(g, ui.debug.get_untracked()));
                 let total = g.world.tally.iter().sum();
                 if total != seen.get() {
@@ -192,6 +234,15 @@ pub fn App() -> impl IntoView {
         if !ui.playing.get_untracked() || typing {
             return;
         }
+        if ui.story.with_untracked(|s| s.is_some()) {
+            // ระหว่างอ่านเรื่อง ปุ่มลัดของแผนที่ต้องไม่ทำงาน
+            if e.code() == "Escape" {
+                ui.close_story();
+            } else if let Some(k) = e.code().strip_prefix("Digit").and_then(|d| d.parse::<usize>().ok()) {
+                ui.answer(k.wrapping_sub(1));
+            }
+            return;
+        }
         // ปุ่มที่โฟกัสอยู่ต้องกดด้วย Space ได้ตามปกติ
         let on_button = document().active_element().is_some_and(|a| a.tag_name() == "BUTTON");
         if on_button && e.code() == "Space" {
@@ -206,6 +257,12 @@ pub fn App() -> impl IntoView {
                 }
                 "KeyC" => {
                     ui.toggle(Panel::Chronicle);
+                    true
+                }
+                "KeyL" => {
+                    if let Some(id) = ui.hud.with_untracked(|h| h.letters.first().copied()) {
+                        ui.open_letter(id);
+                    }
                     true
                 }
                 "KeyH" => {
@@ -235,14 +292,15 @@ pub fn App() -> impl IntoView {
         }
     });
     Effect::new(move |_| {
-        if let Some(text) = ui.notice.get() {
+        if let Some(now) = ui.notice.get() {
+            let long = 2600 + now.0.chars().count() as u64 * 45;
             set_timeout(
                 move || {
-                    if ui.notice.get_untracked().as_ref() == Some(&text) {
+                    if ui.notice.get_untracked().as_ref() == Some(&now) {
                         ui.notice.set(None);
                     }
                 },
-                std::time::Duration::from_millis(3200),
+                std::time::Duration::from_millis(long),
             );
         }
     });
@@ -278,13 +336,21 @@ pub fn App() -> impl IntoView {
         </Show>
         <Show when=move || ui.playing.get() fallback=|| view! { <Menu /> }>
             <TopBar />
+            <Chips />
             <News />
+            <OwlTalk />
             <Detail />
             <Tray />
             <Side />
+            <StoryModal />
         </Show>
-        <div class="notice" role="status" class:on=move || ui.notice.with(|n| n.is_some())>
-            {move || ui.notice.get()}
+        <div
+            class="notice"
+            role="status"
+            class:on=move || ui.notice.with(|n| n.is_some())
+            class:good=move || ui.notice.with(|n| n.as_ref().is_some_and(|n| n.1))
+        >
+            {move || ui.notice.get().map(|n| n.0)}
         </div>
     }
 }
@@ -294,10 +360,13 @@ fn Menu() -> impl IntoView {
     let ui = expect_context::<Ui>();
     let seed = RwSignal::new(String::new());
     let doomed = RwSignal::new(None::<usize>);
+    let planet = RwSignal::new(Planet::Green);
+    // เปิดให้เลือกดาวหลังส่งยานขึ้นฟ้าสำเร็จครั้งแรก
+    let traveller = store::flag("stars", false);
     let create = move |slot: usize| {
         let typed = seed.with_untracked(|s| s.trim().parse::<u64>().ok());
         let number = typed.unwrap_or_else(|| (js_sys::Math::random() * 1e6) as u64);
-        ui.enter(slot, World::new(number), true);
+        ui.enter(slot, World::on(number, planet.get_untracked()), true);
     };
     view! {
         <main class="menu">
@@ -319,7 +388,7 @@ fn Menu() -> impl IntoView {
                                             class="world"
                                             on:click=move |_| match store::load(k) {
                                                 Ok(w) => ui.enter(k, w, false),
-                                                Err(e) => ui.notice.set(Some(e.to_string())),
+                                                Err(e) => ui.say(e.to_string(), false),
                                             }
                                         >
                                             <b>{format!("เล่นต่อ โลกที่ {}", k + 1)}</b>
@@ -359,6 +428,29 @@ fn Menu() -> impl IntoView {
                         .collect_view()
                 }}
             </ol>
+            {traveller
+                .then(|| {
+                    view! {
+                        <div class="orbit" role="group" aria-label="ดาวของโลกใหม่">
+                            {Planet::ALL
+                                .into_iter()
+                                .map(|p| {
+                                    view! {
+                                        <button
+                                            class:on=move || planet.get() == p
+                                            aria-pressed=move || (planet.get() == p).to_string()
+                                            title=p.gist()
+                                            on:click=move |_| planet.set(p)
+                                        >
+                                            {planet_icon(p)}
+                                            <span>{p.name()}</span>
+                                        </button>
+                                    }
+                                })
+                                .collect_view()}
+                        </div>
+                    }
+                })}
             <label class="seed">
                 "เลขโลก"
                 <input
@@ -564,6 +656,7 @@ fn Detail() -> impl IntoView {
             <aside class="card">
                 <button class="close" aria-label="ปิด" on:click=close>"×"</button>
                 {move || match ui.card.get() {
+                    Some(Card::Person(p)) => person_card(p).into_any(),
                     Some(Card::City(c)) => city_card(ui, c).into_any(),
                     Some(Card::Nation(n)) => nation_card(ui, *n).into_any(),
                     None => ().into_any(),
@@ -829,24 +922,37 @@ fn Help() -> impl IntoView {
         <p>
             "พลังทุกอย่างใช้ศรัทธา ศรัทธามาจากคนที่รักหรือกลัวคุณ ความรักทำให้บ้านเมืองมั่นคง ความกลัวให้ศรัทธาเร็วกว่าแต่ทำให้แตกแยก"
         </p>
-        <p>"เมืองที่มีป้ายลอยอยู่กำลังอธิษฐาน ช่วยให้ตรงเรื่องแล้วเขาจะรักคุณมาก"</p>
+        <h3>"ป้ายที่ลอยเหนือเมือง"</h3>
         <ul class="pleas">
             <li><b>"หยดน้ำ"</b>" แล้งหรือหิว ให้ฝนหรืออาหารทิพย์"</li>
             <li><b>"กากบาทแดง"</b>" โรคระบาด ให้พรหรือน้ำอมฤต"</li>
-            <li><b>"โล่"</b>" ถูกล้อมหรือมังกรมา ใช้ฟ้าผ่าหรือเกราะสวรรค์"</li>
+            <li><b>"โล่"</b>" ถูกล้อมหรือมีสัตว์ร้าย ใช้ฟ้าผ่าหรือเกราะสวรรค์"</li>
+            <li><b>"ซองจดหมาย"</b>" มีคนเขียนถึงคุณ แตะเพื่ออ่านและเลือกคำตอบ"</li>
+            <li><b>"ม้วนกระดาษ"</b>" คุณสัญญาอะไรไว้ที่นี่ ทำให้ทันก่อนหมดเวลา"</li>
         </ul>
+        <h3>"คนตัวเล็กๆ"</h3>
+        <p>"ซูมใกล้แล้วแตะคนที่เดินอยู่เพื่ออ่านความคิดเขา กดค้างเพื่อหยิบ แล้วลากไปวางที่ไหนก็ได้ ปล่อยตอนกำลังลากเร็วๆ คือเหวี่ยง ฝูงหมาป่าก็หยิบได้"</p>
+        <h3>"เมื่อโลกตอบโต้"</h3>
+        <ul class="pleas">
+            <li><b>"เหมันต์ยาว"</b>" อาหารน้อยลงหลายปี ไออุ่นทำให้จบเร็วขึ้น"</li>
+            <li><b>"โลกร้อน"</b>" เมืองอุตสาหกรรมปล่อยควัน ทะเลจะหนุน ปลูกป่าและลมหนาวช่วยได้"</li>
+            <li><b>"หมาป่า หนวดยักษ์ จานบิน"</b>" ฟ้าผ่าปราบได้ทุกตัว"</li>
+        </ul>
+        <p>"เมื่อมนุษย์ส่งยานลำแรกออกไป คุณจะได้เลือกตอนจบ และเดินทางไปดาวดวงใหม่ได้"</p>
         <h3>"การควบคุม"</h3>
         <dl class="keys touch">
             <dt>"ลากหนึ่งนิ้ว"</dt><dd>"เลื่อนแผนที่"</dd>
             <dt>"หุบ กางสองนิ้ว"</dt><dd>"ซูม และเลื่อนไปพร้อมกัน"</dd>
-            <dt>"แตะ"</dt><dd>"ดูเมือง หรือใช้พลังที่เลือกไว้"</dd>
+            <dt>"แตะ"</dt><dd>"ดูเมือง ดูคน หรือใช้พลังที่เลือกไว้"</dd>
+            <dt>"แตะค้าง"</dt><dd>"หยิบคนขึ้นมา"</dd>
             <dt>"แตะพลังเดิมซ้ำ"</dt><dd>"เลิกใช้พลัง"</dd>
             <dt>"ลากค้าง"</dt><dd>"ปั้นแผ่นดิน ปลูกป่า ลมหนาว ไออุ่น ต่อเนื่อง ใช้สองนิ้วถ้าจะเลื่อนแผนที่"</dd>
         </dl>
         <dl class="keys desk">
             <dt>"ลาก, W A S D"</dt><dd>"เลื่อนแผนที่"</dd>
             <dt>"ล้อเมาส์, + −"</dt><dd>"ซูม"</dd>
-            <dt>"คลิก"</dt><dd>"ดูเมืองหรืออาณาจักร"</dd>
+            <dt>"คลิก"</dt><dd>"ดูเมือง อาณาจักร หรือคน"</dd>
+            <dt>"คลิกค้าง"</dt><dd>"หยิบคนขึ้นมา"</dd>
             <dt>"Q E"</dt><dd>"เปลี่ยนหมวดพลัง"</dd>
             <dt>"1 ถึง 8"</dt><dd>"เลือกพลังในหมวด แล้วคลิกบนแผนที่"</dd>
             <dt>"กดค้างแล้วลาก"</dt><dd>"ปั้นแผ่นดิน ปลูกป่า ลมหนาว ไออุ่น"</dd>
@@ -854,6 +960,7 @@ fn Help() -> impl IntoView {
             <dt>"Space"</dt><dd>"หยุดหรือเดินเวลา"</dd>
             <dt>"[ ]"</dt><dd>"ช้าลง เร็วขึ้น"</dd>
             <dt>"N C H F"</dt><dd>"อาณาจักร พงศาวดาร วิธีเล่น อัตราภาพ"</dd>
+            <dt>"L"</dt><dd>"อ่านจดหมาย"</dd>
             <dt>"M"</dt><dd>"ปิดหรือเปิดเสียง"</dd>
         </dl>
     }
@@ -864,11 +971,13 @@ fn Settings() -> impl IntoView {
     let ui = expect_context::<Ui>();
     let borders = RwSignal::new(store::flag("borders", true));
     let volume = RwSignal::new(if sound::muted() { 0 } else { (sound::volume() * 100.0).round() as i32 });
+    let band = RwSignal::new(if sound::muted() { 0 } else { (sound::music() * 100.0).round() as i32 });
+    let owl = RwSignal::new(store::flag("owl", true));
     let number = engine::with(|g| g.world.seed).unwrap_or(0);
     view! {
         <h2>"เมนู"</h2>
         <label class="volume">
-            "เสียง"
+            "เสียงเอฟเฟกต์"
             <input
                 type="range"
                 min="0"
@@ -883,6 +992,38 @@ fn Settings() -> impl IntoView {
                 on:change=move |_| sound::cue(sound::Cue::Select)
             />
             <output>{move || if volume.get() == 0 { "ปิด".into() } else { format!("{}%", volume.get()) }}</output>
+        </label>
+        <label class="volume">
+            "ดนตรี"
+            <input
+                type="range"
+                min="0"
+                max="100"
+                step="5"
+                prop:value=move || band.get().to_string()
+                on:input=move |e| {
+                    let v = event_target_value(&e).parse::<i32>().unwrap_or(0);
+                    band.set(v);
+                    sound::set_music(v as f32 / 100.0);
+                }
+            />
+            <output>{move || if band.get() == 0 { "ปิด".into() } else { format!("{}%", band.get()) }}</output>
+        </label>
+        <label class="check">
+            <input
+                type="checkbox"
+                prop:checked=move || owl.get()
+                on:change=move |e| {
+                    let on = event_target_checked(&e);
+                    owl.set(on);
+                    store::set_flag("owl", on);
+                    engine::with(|g| {
+                        g.owl.on = on;
+                        g.owl.hush();
+                    });
+                }
+            />
+            "อาลักษณ์นกฮูกคอยแซว"
         </label>
         <label class="check">
             <input

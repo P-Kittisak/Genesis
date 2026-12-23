@@ -244,8 +244,8 @@ impl Map {
                 match self.planet {
                     Planet::Ice => {
                         // น้ำพุร้อนใต้น้ำแข็งทำให้มีที่อุ่นเป็นหย่อมๆ
-                        let spring = ((fbm(s ^ 33, fx / 17.0, fy / 17.0, 2) - 0.52) * 5.0).clamp(0.0, 1.0);
-                        self.temp[i] = (self.temp[i] * 0.42 + spring * 0.42).clamp(0.0, 1.0);
+                        let spring = ((fbm(s ^ 33, fx / 17.0, fy / 17.0, 2) - 0.56) * 5.8).clamp(0.0, 1.0);
+                        self.temp[i] = (self.temp[i] * 0.3 + spring * 0.36).clamp(0.0, 1.0);
                     }
                     Planet::Lava => self.temp[i] = (self.temp[i] * 0.8 + 0.26).min(1.0),
                     Planet::Green | Planet::Ocean => {}

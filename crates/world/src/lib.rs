@@ -22,7 +22,7 @@ mod units;
 
 pub use chronicle::{Event, EventKind, people};
 pub use faith::{Creed, Faith};
-pub use letters::{Choice, Deed, LETTERS, Letter, Reply, Task, Tone};
+pub use letters::{Choice, Deed, FOLK, LETTERS, Letter, Reply, Task, Tone};
 pub use life::*;
 pub use power::{CastError, Power};
 pub use save::LoadError;

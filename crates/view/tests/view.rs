@@ -56,3 +56,30 @@ fn towns_grow_without_moving_and_stay_dry() {
     }
     assert!(town::size(2_000_000.0) > town::size(200.0) * 3);
 }
+
+/// ทุกคนมีเรื่องให้คิด ไม่เปลี่ยนใจระหว่างปี และตอบสนองต่อสิ่งที่เกิด
+#[test]
+fn people_have_steady_and_fitting_thoughts() {
+    use gw_view::folk;
+    let mut w = World::new(4);
+    let mut all = std::collections::BTreeSet::new();
+    for _ in 0..34 {
+        (0..100).for_each(|_| w.step());
+        for c in &w.cities {
+            for k in 0..4 {
+                let p = folk::person(&w, c, k);
+                assert!(p == folk::person(&w, c, k) && !p.thought.is_empty() && (10..100).contains(&p.years));
+                all.insert(p.thought);
+            }
+        }
+    }
+    assert!(all.len() > 45, "คิดซ้ำกัน {}", all.len());
+    w.cities[0].prayer = None;
+    let (x, y) = (w.cities[0].x as f32 + 1.0, w.cities[0].y as f32);
+    w.beasts = vec![gw_world::Beast { x, y, was: (x, y), until: w.year + 9, last: None }];
+    let near = folk::person(&w, &w.cities[0], 2).thought;
+    assert!(
+        ["มังกร", "ย้ายบ้าน", "ฟ้าผ่า", "หมาป่า", "หนวด", "หลังคา", "เผา", "ถุงเท้า", "ข้าไม่อยู่"].iter().any(|t| near.contains(t)),
+        "{near}"
+    );
+}

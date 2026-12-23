@@ -2,6 +2,10 @@
 
 #![allow(clippy::too_many_arguments)]
 
+mod music;
+
+pub use music::{ENDING, MENU, Mood, Place};
+
 use crate::store;
 use gw_world::Power;
 use gw_world::rng::Rng;
@@ -25,6 +29,30 @@ pub enum Cue {
     Star,
     War,
     Roar,
+    /// จดหมายมาถึง และตอนประทับตราตอบ
+    Letter,
+    Stamp,
+    Kept,
+    Broken,
+    Grab,
+    Drop,
+    Throw,
+    Splash,
+    Romance,
+    Howl,
+    Squelch,
+    Saucer,
+    Slain,
+    Winter,
+    Bloom,
+    Firework,
+    Flood,
+    /// อาลักษณ์นกฮูกพูด
+    Babble,
+}
+
+impl Cue {
+    const COUNT: usize = Cue::Babble as usize + 1;
 }
 
 use BiquadFilterType::{Bandpass, Highpass, Lowpass};
@@ -39,7 +67,10 @@ struct Sound {
     noise: AudioBuffer,
     rng: Rng,
     /// เวลาที่แต่ละเสียงเล่นได้อีกครั้ง
-    ready: [f64; Power::COUNT + 10],
+    ready: [f64; Power::COUNT + Cue::COUNT],
+    music: music::Music,
+    /// ปิดเสียงไว้ทั้งหมด ไม่ต้องแต่งเพลงให้เปลืองแรง
+    hushed: bool,
 }
 
 thread_local! {
@@ -58,9 +89,34 @@ pub fn set_volume(v: f32) {
 }
 pub fn set_muted(on: bool) {
     store::set_flag("mute", on);
-    SOUND.with_borrow(|s| {
+    SOUND.with_borrow_mut(|s| {
         if let Some(s) = s {
-            let _ = s.master.gain().set_target_at_time(loudness(), s.ctx.current_time(), 0.03);
+            let now = s.ctx.current_time();
+            let _ = s.master.gain().set_target_at_time(loudness(), now, 0.03);
+            let _ = s.music.gain.gain().set_target_at_time(band_loudness(), now, 0.08);
+            s.hushed = muted() || (music() == 0.0 && volume() == 0.0);
+        }
+    });
+}
+/// ความดังของดนตรี แยกจากเสียงเอฟเฟกต์
+pub fn music() -> f32 {
+    store::number("music", 0.5).clamp(0.0, 1.0)
+}
+pub fn set_music(v: f32) {
+    store::set_number("music", v);
+    set_muted(false);
+}
+fn band_loudness() -> f32 {
+    if muted() { 0.0 } else { music().powi(2) * 2.4 }
+}
+/// เดินดนตรีและเสียงบรรยากาศ เรียกทุกเฟรม
+pub fn score(mood: Mood) {
+    SOUND.with_borrow_mut(|s| {
+        if let Some(s) = s
+            && s.ctx.state() == web_sys::AudioContextState::Running
+            && !s.hushed
+        {
+            s.play_music(mood);
         }
     });
 }
@@ -90,7 +146,8 @@ pub fn power(p: Power) {
 
 pub fn cue(c: Cue) {
     let gap = match c {
-        Cue::Age | Cue::War | Cue::Roar => 4.0,
+        Cue::Age | Cue::War | Cue::Roar | Cue::Howl | Cue::Saucer | Cue::Squelch => 4.0,
+        Cue::Babble | Cue::Letter => 0.8,
         Cue::Deny => 0.25,
         _ => 0.03,
     };
@@ -162,7 +219,29 @@ impl Sound {
         link(&far, &room);
         link(&room, &echo);
         link(&echo, &limit);
-        Some(Sound { ctx, master, near, far, noise, rng: Rng::new(5), ready: [0.0; Power::COUNT + 10] })
+        let (band, band_far) = (gain(band_loudness())?, gain(0.55)?);
+        // วงดนตรีมีตัวกันเสียงแตกของตัวเอง เสียงเอฟเฟกต์จะได้ไม่กดดนตรีให้เบาลง
+        let soft = ctx.create_dynamics_compressor().ok()?;
+        soft.threshold().set_value(-16.0);
+        soft.ratio().set_value(6.0);
+        link(&band, &soft);
+        link(&soft, &ctx.destination());
+        let stage = ctx.create_convolver().ok()?;
+        stage.set_buffer(Some(&hall));
+        link(&band_far, &stage);
+        link(&stage, &band);
+        let music = music::Music::new(band, band_far);
+        Some(Sound {
+            ctx,
+            master,
+            near,
+            far,
+            noise,
+            rng: Rng::new(5),
+            ready: [0.0; Power::COUNT + Cue::COUNT],
+            music,
+            hushed: muted(),
+        })
     }
 
     /// ซองเสียง: ดังขึ้นใน `rise` แล้วจางหมดที่ `len`
@@ -529,6 +608,13 @@ impl Sound {
         }
     }
 
+    /// เสียงร้องตกใจของคนตัวจิ๋ว
+    fn squeak(&mut self, at: f64, vol: f32) {
+        let hz = self.rng.between(620.0, 980.0);
+        self.tone(Tri, (hz, hz * 1.6), at, 0.02, 0.14, vol);
+        self.tone(Tri, (hz * 1.5, hz * 1.1), at + 0.13, 0.02, 0.16, vol * 0.8);
+    }
+
     #[rustfmt::skip]
     fn cue(&mut self, c: Cue) {
         match c {
@@ -571,6 +657,103 @@ impl Sound {
                 self.horn((164.8, 220.0), 0.45, 0.9, 0.07);
             }
             Cue::Roar => self.roar(0.0, 0.22),
+            Cue::Letter => {
+                // กระดาษพลิ้ว แล้วกระดิ่งเล็ก
+                self.trembling(Highpass, (2600.0, 4200.0), 0.6, 0.0, 0.05, 0.4, 0.1, 19.0);
+                self.chimes(&[1174.7, 1568.0], 0.12, 1.0, 0.07);
+            }
+            Cue::Stamp => {
+                self.tone(Sine, (170.0, 60.0), 0.0, 0.003, 0.2, 0.5);
+                self.hiss(Lowpass, (1600.0, 400.0), 0.7, 0.0, 0.002, 0.08, 0.3);
+                self.bell(784.0, 0.14, 0.9, 0.06);
+            }
+            Cue::Kept => {
+                self.chimes(&[523.3, 659.3, 784.0, 1046.5, 1318.5], 0.07, 1.5, 0.12);
+                self.choir(&[261.6, 392.0], 0.1, 0.3, 1.6, 0.06);
+            }
+            Cue::Broken => {
+                for (k, hz) in [392.0, 370.0, 349.2, 311.1].into_iter().enumerate() {
+                    self.horn((hz, hz * if k == 3 { 0.9 } else { 1.0 }), k as f64 * 0.26, if k == 3 { 1.0 } else { 0.24 }, 0.09);
+                }
+            }
+            Cue::Grab => {
+                self.tone(Sine, (320.0, 760.0), 0.0, 0.01, 0.16, 0.2);
+                self.squeak(0.1, 0.09);
+            }
+            Cue::Drop => {
+                self.tone(Sine, (240.0, 90.0), 0.0, 0.004, 0.16, 0.3);
+                self.squeak(0.08, 0.05);
+            }
+            Cue::Throw => {
+                self.tone(Sine, (1500.0, 260.0), 0.0, 0.03, 0.7, 0.12);
+                self.hiss(Bandpass, (900.0, 300.0), 1.5, 0.0, 0.05, 0.5, 0.2);
+                self.drum(0.62, 0.4);
+            }
+            Cue::Splash => {
+                self.hiss(Bandpass, (1500.0, 420.0), 0.6, 0.0, 0.01, 0.7, 0.45);
+                self.drops(12, 0.8, 420.0, 0.09);
+            }
+            Cue::Romance => {
+                self.hiss(Bandpass, (2400.0, 700.0), 3.0, 0.0, 0.02, 0.3, 0.2);
+                self.tone(Tri, (196.0, 185.0), 0.62, 0.003, 0.3, 0.2);
+                self.chimes(&[659.3, 830.6, 987.8, 1318.5, 1661.2], 0.11, 1.7, 0.1);
+            }
+            Cue::Howl => {
+                for (k, off) in [(0.0, 1.0), (0.5, 1.19), (0.9, 0.9)] {
+                    self.tone(Tri, (310.0 * off, 520.0 * off), k, 0.35, 0.7, 0.07);
+                    self.tone(Tri, (520.0 * off, 400.0 * off), k + 0.55, 0.1, 1.3, 0.08);
+                }
+            }
+            Cue::Squelch => {
+                self.rumble(0.0, 1.4, 0.35);
+                for at in [0.15, 0.5, 0.95] {
+                    self.trembling(Lowpass, (900.0, 160.0), 6.0, at, 0.03, 0.4, 0.4, 14.0);
+                    self.tone(Sine, (90.0, 210.0), at, 0.02, 0.3, 0.25);
+                }
+            }
+            Cue::Saucer => {
+                for k in 0..5 {
+                    let (a, b) = if k % 2 == 0 { (520.0, 880.0) } else { (880.0, 520.0) };
+                    self.tone(Sine, (a, b), k as f64 * 0.36, 0.08, 0.46, 0.07);
+                    self.tone(Sine, (a * 1.01, b * 1.02), k as f64 * 0.36, 0.08, 0.46, 0.05);
+                }
+            }
+            Cue::Slain => {
+                self.boom(0.0, 0.45);
+                for (k, hz) in [392.0, 523.3, 784.0].into_iter().enumerate() {
+                    self.horn((hz, hz), 0.35 + k as f64 * 0.13, if k == 2 { 1.0 } else { 0.25 }, 0.1);
+                }
+            }
+            Cue::Winter => {
+                self.hiss(Bandpass, (340.0, 900.0), 3.0, 0.0, 1.4, 3.8, 0.4);
+                self.chimes(&[1568.0, 1244.5, 1046.5, 784.0, 622.3], 0.3, 2.2, 0.07);
+            }
+            Cue::Bloom => {
+                self.chimes(&[784.0, 987.8, 1174.7, 1568.0, 1975.5], 0.12, 1.8, 0.09);
+                self.tune(Tri, &[392.0, 493.9, 587.3], 0.24, 1.4, 0.1);
+            }
+            Cue::Firework => {
+                for k in 0..5 {
+                    let at = k as f64 * 0.36 + 0.45;
+                    self.tone(Sine, (500.0, 1500.0), at - 0.45, 0.1, 0.42, 0.03);
+                    self.tone(Sine, (130.0, 50.0), at, 0.004, 0.5, 0.3);
+                    self.hiss(Highpass, (1800.0, 4200.0), 0.5, at, 0.004, 0.8, 0.13);
+                }
+                self.crackle(24, 2.6, 0.08);
+            }
+            Cue::Flood => {
+                self.hiss(Lowpass, (200.0, 1100.0), 0.6, 0.0, 1.4, 3.2, 0.5);
+                self.drops(18, 2.4, 260.0, 0.07);
+            }
+            Cue::Babble => {
+                let n = self.rng.range(4, 8);
+                for k in 0..n {
+                    let hz = self.rng.between(250.0, 430.0);
+                    let bend = self.rng.between(0.8, 1.3);
+                    self.note(Tri, (hz, hz * bend), k as f64 * 0.09, 0.012, 0.085, 0.1, true);
+                }
+                self.note(Sine, (440.0, 330.0), n as f64 * 0.09 + 0.05, 0.03, 0.24, 0.1, true);
+            }
         }
     }
 }
