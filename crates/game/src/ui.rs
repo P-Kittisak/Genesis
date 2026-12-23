@@ -3,7 +3,7 @@
 use crate::cards::{self, Card, CityCard, Hud, NationCard, Row, Tie};
 use crate::engine::{self, Pick, SPEEDS};
 use crate::icons::power_icon;
-use crate::{input, store};
+use crate::{input, sound, store};
 use gw_world::{Event, EventKind, Power, World};
 use leptos::html;
 use leptos::prelude::*;
@@ -155,9 +155,26 @@ pub fn App() -> impl IntoView {
         });
         if let Err(e) = result {
             failed.set(Some(e));
+        } else if let Some(k) = store::take_resume()
+            && let Ok(w) = store::load(k)
+        {
+            ui.enter(k, w, false);
         }
     });
 
+    // เบราว์เซอร์ยอมให้เริ่มเสียงเฉพาะตอนผู้เล่นคลิกหรือกดปุ่ม
+    let _ = window_event_listener(leptos::ev::pointerdown, |_| sound::wake());
+    let _ = window_event_listener(leptos::ev::pointerup, |_| sound::wake());
+    let _ = window_event_listener(leptos::ev::keydown, |_| sound::wake());
+    let _ = window_event_listener(leptos::ev::click, |e| {
+        use wasm_bindgen::JsCast;
+        let at = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let inside = |what: &str| at.as_ref().is_some_and(|a| a.closest(what).ok().flatten().is_some());
+        // ถาดพลังมีเสียงของตัวเอง
+        if inside("button") && !inside(".tray") {
+            sound::cue(sound::Cue::Click);
+        }
+    });
     set_interval(move || ui.refresh_panel(), std::time::Duration::from_millis(1000));
     let save = || {
         engine::with(|g| g.save());
@@ -169,7 +186,9 @@ pub fn App() -> impl IntoView {
         }
     });
     let _ = window_event_listener(leptos::ev::keydown, move |e| {
-        let typing = document().active_element().is_some_and(|a| a.tag_name() == "INPUT");
+        let field = document().active_element().filter(|a| a.tag_name() == "INPUT");
+        // ช่องติ๊กไม่กินตัวอักษร ส่วนแถบเลื่อนใช้ปุ่มลูกศรและตัวเลขเอง
+        let typing = field.is_some_and(|a| a.get_attribute("type").as_deref() != Some("checkbox"));
         if !ui.playing.get_untracked() || typing {
             return;
         }
@@ -423,6 +442,12 @@ fn News() -> impl IntoView {
 fn Tray() -> impl IntoView {
     let ui = expect_context::<Ui>();
     let shown = RwSignal::new(None::<Power>);
+    let group = Memo::new(move |_| ui.hud.with(|h| h.group));
+    // เปลี่ยนหมวดแล้วปุ่มใต้เมาส์ถูกถอดออกโดยไม่มีเหตุการณ์บอก
+    Effect::new(move |_| {
+        group.track();
+        shown.set(None);
+    });
     let about = move || shown.get().or_else(|| ui.hud.with(|h| h.power));
     view! {
         <section class="tray" aria-label="พลังพระเจ้า">
@@ -448,32 +473,56 @@ fn Tray() -> impl IntoView {
                 </div>
                 <output>{move || ui.hud.with(|h| format!("{} / {}", h.devotion, h.cap))}</output>
             </div>
-            <div class="powers">
-                {Power::ALL
+            <div class="groups" role="tablist" aria-label="หมวดพลัง">
+                {Power::GROUPS
                     .iter()
                     .enumerate()
-                    .map(|(k, p)| {
-                        let p = *p;
+                    .map(|(k, (name, list))| {
                         view! {
                             <button
-                                class:on=move || ui.hud.with(|h| h.power == Some(p))
-                                class:poor=move || ui.hud.with(|h| (h.devotion as f32) < p.cost())
-                                aria-pressed=move || ui.hud.with(|h| h.power == Some(p)).to_string()
-                                aria-label=format!("{} ใช้ศรัทธา {:.0}", p.name(), p.cost())
+                                role="tab"
+                                class:on=move || group.get() == k
+                                class:armed=move || ui.hud.with(|h| h.power.is_some_and(|p| list.contains(&p)))
+                                aria-selected=move || (group.get() == k).to_string()
                                 on:click=move |_| {
-                                    engine::with(|g| g.power = if g.power == Some(p) { None } else { Some(p) });
+                                    engine::with(|g| g.open_group(k));
+                                    ui.hud.update(|h| h.group = k);
                                 }
-                                on:pointerenter=move |e| if e.pointer_type() == "mouse" { shown.set(Some(p)) }
-                                on:pointerleave=move |_| shown.set(None)
-                                on:focus=move |_| shown.set(None)
                             >
-                                {power_icon(p)}
-                                <span>{p.name()}</span>
-                                <kbd>{k + 1}</kbd>
+                                {*name}
                             </button>
                         }
                     })
                     .collect_view()}
+            </div>
+            <div class="powers" role="tabpanel">
+                {move || {
+                    Power::GROUPS[group.get()]
+                        .1
+                        .into_iter()
+                        .enumerate()
+                        .map(|(k, p)| {
+                            view! {
+                                <button
+                                    class:on=move || ui.hud.with(|h| h.power == Some(p))
+                                    class:poor=move || ui.hud.with(|h| (h.devotion as f32) < p.cost())
+                                    aria-pressed=move || ui.hud.with(|h| h.power == Some(p)).to_string()
+                                    aria-label=format!("{} ใช้ศรัทธา {:.0}", p.name(), p.cost())
+                                    on:click=move |_| {
+                                        engine::with(|g| g.choose(k));
+                                    }
+                                    on:pointerenter=move |e| if e.pointer_type() == "mouse" { shown.set(Some(p)) }
+                                    on:pointerleave=move |_| shown.set(None)
+                                    on:focus=move |_| shown.set(None)
+                                >
+                                    {power_icon(p)}
+                                    <span>{p.name()}</span>
+                                    <kbd>{k + 1}</kbd>
+                                </button>
+                            }
+                        })
+                        .collect_view()
+                }}
             </div>
         </section>
     }
@@ -782,23 +831,31 @@ fn Help() -> impl IntoView {
         </p>
         <p>"เมืองที่มีป้ายลอยอยู่กำลังอธิษฐาน ช่วยให้ตรงเรื่องแล้วเขาจะรักคุณมาก"</p>
         <ul class="pleas">
-            <li><b>"หยดน้ำ"</b>" แล้งหรือหิว ให้ฝน"</li>
-            <li><b>"กากบาทแดง"</b>" โรคระบาด ให้พร"</li>
-            <li><b>"โล่"</b>" ถูกล้อม ผ่ากองทัพที่ล้อมเมืองอยู่"</li>
+            <li><b>"หยดน้ำ"</b>" แล้งหรือหิว ให้ฝนหรืออาหารทิพย์"</li>
+            <li><b>"กากบาทแดง"</b>" โรคระบาด ให้พรหรือน้ำอมฤต"</li>
+            <li><b>"โล่"</b>" ถูกล้อมหรือมังกรมา ใช้ฟ้าผ่าหรือเกราะสวรรค์"</li>
         </ul>
-        <h3>"ปุ่ม"</h3>
-        <dl class="keys">
+        <h3>"การควบคุม"</h3>
+        <dl class="keys touch">
+            <dt>"ลากหนึ่งนิ้ว"</dt><dd>"เลื่อนแผนที่"</dd>
+            <dt>"หุบ กางสองนิ้ว"</dt><dd>"ซูม และเลื่อนไปพร้อมกัน"</dd>
+            <dt>"แตะ"</dt><dd>"ดูเมือง หรือใช้พลังที่เลือกไว้"</dd>
+            <dt>"แตะพลังเดิมซ้ำ"</dt><dd>"เลิกใช้พลัง"</dd>
+            <dt>"ลากค้าง"</dt><dd>"ปั้นแผ่นดิน ปลูกป่า ลมหนาว ไออุ่น ต่อเนื่อง ใช้สองนิ้วถ้าจะเลื่อนแผนที่"</dd>
+        </dl>
+        <dl class="keys desk">
             <dt>"ลาก, W A S D"</dt><dd>"เลื่อนแผนที่"</dd>
             <dt>"ล้อเมาส์, + −"</dt><dd>"ซูม"</dd>
             <dt>"คลิก"</dt><dd>"ดูเมืองหรืออาณาจักร"</dd>
-            <dt>"1 ถึง 9"</dt><dd>"เลือกพลัง แล้วคลิกบนแผนที่"</dd>
-            <dt>"กดค้างแล้วลาก"</dt><dd>"ปั้นแผ่นดินต่อเนื่อง"</dd>
+            <dt>"Q E"</dt><dd>"เปลี่ยนหมวดพลัง"</dd>
+            <dt>"1 ถึง 8"</dt><dd>"เลือกพลังในหมวด แล้วคลิกบนแผนที่"</dd>
+            <dt>"กดค้างแล้วลาก"</dt><dd>"ปั้นแผ่นดิน ปลูกป่า ลมหนาว ไออุ่น"</dd>
             <dt>"คลิกขวา, Esc"</dt><dd>"เลิกใช้พลัง"</dd>
             <dt>"Space"</dt><dd>"หยุดหรือเดินเวลา"</dd>
             <dt>"[ ]"</dt><dd>"ช้าลง เร็วขึ้น"</dd>
             <dt>"N C H F"</dt><dd>"อาณาจักร พงศาวดาร วิธีเล่น อัตราภาพ"</dd>
+            <dt>"M"</dt><dd>"ปิดหรือเปิดเสียง"</dd>
         </dl>
-        <p class="none">"บนจอสัมผัส ใช้สองนิ้วเลื่อนและซูม"</p>
     }
 }
 
@@ -806,9 +863,27 @@ fn Help() -> impl IntoView {
 fn Settings() -> impl IntoView {
     let ui = expect_context::<Ui>();
     let borders = RwSignal::new(store::flag("borders", true));
+    let volume = RwSignal::new(if sound::muted() { 0 } else { (sound::volume() * 100.0).round() as i32 });
     let number = engine::with(|g| g.world.seed).unwrap_or(0);
     view! {
         <h2>"เมนู"</h2>
+        <label class="volume">
+            "เสียง"
+            <input
+                type="range"
+                min="0"
+                max="100"
+                step="5"
+                prop:value=move || volume.get().to_string()
+                on:input=move |e| {
+                    let v = event_target_value(&e).parse::<i32>().unwrap_or(0);
+                    volume.set(v);
+                    sound::set_volume(v as f32 / 100.0);
+                }
+                on:change=move |_| sound::cue(sound::Cue::Select)
+            />
+            <output>{move || if volume.get() == 0 { "ปิด".into() } else { format!("{}%", volume.get()) }}</output>
+        </label>
         <label class="check">
             <input
                 type="checkbox"
@@ -834,6 +909,20 @@ fn Settings() -> impl IntoView {
             "แสดงอัตราภาพ"
         </label>
         <p class="none">{format!("เลขโลกนี้คือ {number} เกมบันทึกให้เองทุกนาที")}</p>
+        {document()
+            .fullscreen_enabled()
+            .then(|| {
+                view! {
+                    <button class="big plain" on:click=move |_| {
+                        let page = document();
+                        if page.fullscreen_element().is_some() {
+                            page.exit_fullscreen();
+                        } else if let Some(root) = page.document_element() {
+                            let _ = root.request_fullscreen();
+                        }
+                    }>"เต็มจอ"</button>
+                }
+            })}
         <button class="big" on:click=move |_| ui.leave()>"บันทึกแล้วกลับหน้าแรก"</button>
     }
 }

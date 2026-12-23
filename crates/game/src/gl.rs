@@ -13,7 +13,7 @@ pub fn program(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<glow:
             let shader = gl.create_shader(kind)?;
             gl.shader_source(
                 shader,
-                &format!("#version 300 es\nprecision highp float;\nprecision highp int;\n{source}"),
+                &format!("#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n{source}"),
             );
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {

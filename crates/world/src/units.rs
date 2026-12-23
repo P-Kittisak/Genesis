@@ -158,6 +158,16 @@ impl World {
             }
             return;
         };
+        if self.charmed(self.cities[g].id, Charm::Ward) {
+            // เกราะสวรรค์กันไว้ กองทัพต้องกลับบ้าน
+            self.units.remove(i);
+            if let Some(h) = self.city_index(u.home).filter(|&h| self.cities[h].nation == u.nation) {
+                self.cities[h].pop += u.men;
+            }
+            let n = &mut self.nations[u.nation as usize];
+            n.weariness = (n.weariness + 0.08).min(1.0);
+            return;
+        }
         let luck = self.rng.between(0.6, 1.4);
         let c = &self.cities[g];
         let (us, them) = (&self.nations[u.nation as usize], &self.nations[c.nation as usize]);

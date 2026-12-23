@@ -50,6 +50,9 @@ pub struct Art {
     /// คำอธิษฐาน: ฝน รักษา ช่วยรบ
     pub bubble: [Sprite; 3],
     pub skull: Sprite,
+    pub heart: Sprite,
+    /// ปีกขึ้นและปีกลง หันขวา
+    pub dragon: [Sprite; 2],
 }
 
 const INK: Rgb = [38, 30, 36];
@@ -123,6 +126,8 @@ impl Art {
             star: s.put(Canvas::text(&["..W..", "..W..", "WWWWW", "..W..", "..W.."], ink)),
             bubble: [0, 1, 2].map(|k| s.put(bubble(k))),
             skull: s.put(Canvas::text(&[".www.", "wwwww", "wkwkw", "wwwww", ".w.w."], ink).outline(INK)),
+            heart: s.put(Canvas::text(&[".r.r.", "rrrrr", "rrrrr", ".rrr.", "..r.."], ink)),
+            dragon: [0, 1].map(|f| s.put(dragon(f))),
         };
         art.pixels = s.pixels;
         art
@@ -130,7 +135,7 @@ impl Art {
 
     pub fn all(&self) -> Vec<Sprite> {
         let mut v = Vec::new();
-        let groups: [&[Sprite]; 21] = [
+        let groups: [&[Sprite]; 22] = [
             &self.oak,
             &self.pine,
             &self.jungle,
@@ -152,12 +157,13 @@ impl Art {
             &self.flame,
             &self.cloud,
             &self.bubble,
+            &self.dragon,
         ];
         groups.iter().for_each(|g| v.extend_from_slice(g));
         self.house.iter().for_each(|g| v.extend_from_slice(g));
         self.soldier.iter().for_each(|g| v.extend_from_slice(g));
         v.extend([self.windmill, self.gantry, self.rocket, self.drop, self.spark, self.puff, self.glow]);
-        v.extend([self.shadow, self.meteor, self.star, self.skull]);
+        v.extend([self.shadow, self.meteor, self.star, self.skull, self.heart]);
         v
     }
 }
@@ -171,6 +177,7 @@ fn ink(c: char) -> [u8; 4] {
         'b' => solid(110, 170, 230),
         'B' => solid(58, 112, 196),
         'r' => solid(214, 66, 60),
+        'R' => solid(140, 36, 44),
         'g' => solid(150, 150, 158),
         'G' => solid(96, 98, 110),
         'n' => solid(122, 82, 52),
@@ -846,4 +853,50 @@ fn bubble(k: usize) -> Canvas {
         }
     }
     a.outline(INK)
+}
+
+fn dragon(frame: usize) -> Canvas {
+    let rows: [[&str; 18]; 2] = [
+        [
+            "",
+            "",
+            ".........R.....R",
+            ".........RR...RR",
+            "........RoR..RoR",
+            "........RoRR.RoRR......rr",
+            "........RooR.RooR.....rrrr",
+            "........RooRRRooR.....ryrrr",
+            ".........RooRRooR....rrrrrrr",
+            ".........RoorRRorr..rrr.wrr",
+            ".r.......rrrrrrrrrrrrr",
+            ".rr.....rrrrrrrrrrrrr",
+            "..rr..rrrrrroooooorr",
+            "...rrrrrrr.oooooorr",
+            "....rrrr...rr..rr",
+            "...........rk..rk",
+            "",
+            "............................",
+        ],
+        [
+            "",
+            "",
+            "",
+            "",
+            "",
+            ".......................rr",
+            "......................rrrr",
+            "......................ryrrr",
+            ".....................rrrrrrr",
+            "....................rrr.wrr",
+            ".r.......rrrrrrrrrrrrr",
+            ".rr.....rRRrrrRRrrrrr",
+            "..rr..rrRooRroRooRrr",
+            "...rrrrRooR.ooRooR",
+            "....rrrRooR..RooR",
+            ".......RoR...RoR",
+            ".......RR....RR",
+            "............................",
+        ],
+    ];
+    Canvas::text(&rows[frame], ink).outline(INK)
 }

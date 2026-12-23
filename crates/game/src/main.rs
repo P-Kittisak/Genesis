@@ -8,6 +8,7 @@ mod icons;
 mod input;
 mod labels;
 mod scene;
+mod sound;
 mod store;
 mod terrain;
 mod ui;

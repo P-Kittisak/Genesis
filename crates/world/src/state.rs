@@ -172,7 +172,8 @@ pub struct Nation {
     /// (ปี, ประชากร, จำนวนเมือง) ทุก 20 ปี
     pub history: Vec<(i32, f32, u16)>,
     /// พลังที่ผู้คนเคยเห็น ตามลำดับ Power::ALL
-    pub seen: [f32; 9],
+    #[serde(with = "crate::save::first_nine")]
+    pub seen: [f32; Power::COUNT],
     pub fall: Option<Fall>,
 }
 
@@ -276,6 +277,32 @@ pub struct Drought {
     pub until: i32,
 }
 
+/// ผลค้างของพลังที่ติดอยู่กับเมือง
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Charm {
+    Ward,
+    Curse,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Spell {
+    pub city: u32,
+    pub charm: Charm,
+    pub until: i32,
+}
+
+/// มังกรที่ผู้เล่นปลุกขึ้นมา
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Beast {
+    pub x: f32,
+    pub y: f32,
+    /// ตำแหน่งเมื่อปีก่อน ใช้วาดให้ต่อเนื่อง
+    pub was: (f32, f32),
+    pub until: i32,
+    /// เมืองที่เพิ่งเผา
+    pub last: Option<u32>,
+}
+
 #[derive(Clone)]
 pub struct World {
     pub seed: u64,
@@ -290,6 +317,8 @@ pub struct World {
     pub faiths: Vec<Faith>,
     pub relations: BTreeMap<(u32, u32), Relation>,
     pub droughts: Vec<Drought>,
+    pub spells: Vec<Spell>,
+    pub beasts: Vec<Beast>,
     pub events: Vec<Event>,
     /// จำนวนเหตุการณ์แต่ละชนิดตั้งแต่ต้น
     pub tally: [u32; EventKind::COUNT],
@@ -339,6 +368,8 @@ impl World {
             faiths: Vec::new(),
             relations: BTreeMap::new(),
             droughts: Vec::new(),
+            spells: Vec::new(),
+            beasts: Vec::new(),
             events: Vec::new(),
             tally: [0; EventKind::COUNT],
             devotion: 60.0,
@@ -368,6 +399,7 @@ impl World {
         self.live_nations();
         self.live_relations();
         self.move_units();
+        self.live_beasts();
         self.live_faiths();
         if self.year % 5 == 0 || (self.borders_dirty && self.year % 2 == 0) {
             self.redraw_borders();
@@ -452,6 +484,12 @@ impl World {
             }
         }
         let Some((_, x, y)) = best else { return false };
+        self.plant_tribe(x, y);
+        true
+    }
+
+    /// เผ่าใหม่ยุคหินที่จุดนี้ คืน id ของเมืองแรก
+    pub(crate) fn plant_tribe(&mut self, x: u16, y: u16) -> u32 {
         let id = self.nations.len() as u32;
         let used: Vec<u8> = self.living().map(|n| n.style).collect();
         let fresh: Vec<u8> = (0..names::STYLES).filter(|s| !used.contains(s)).collect();
@@ -465,7 +503,7 @@ impl World {
         let city = self.add_city(id, x, y, pop);
         self.nations[id as usize].capital = city;
         self.tell(EventKind::Tribe, 2, (x, y), [Some(id), None], format!("{title}ตั้งถิ่นฐานแห่งแรก"));
-        true
+        city
     }
 
     pub(crate) fn blank_nation(&mut self, id: u32, style: u8, traits: Traits, parent: Option<u32>) -> Nation {
@@ -497,7 +535,7 @@ impl World {
             peak: (self.year, 0.0),
             lost: [0; 5],
             history: Vec::new(),
-            seen: [0.0; Power::ALL.len()],
+            seen: [0.0; Power::COUNT],
             fall: None,
         }
     }

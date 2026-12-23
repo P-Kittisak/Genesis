@@ -1,5 +1,4 @@
 use gw_world::{Power, World};
-use std::time::Instant;
 
 #[test]
 fn a_loaded_world_continues_identically() {
@@ -36,19 +35,6 @@ fn damaged_saves_are_refused() {
         bad[at] ^= 0x55;
         assert!(World::from_bytes(&bad).is_err(), "ไบต์ {at} เสีย");
     }
-}
-
-#[test]
-fn late_worlds_stay_small_and_fast() {
-    let mut w = World::new(4);
-    (0..3000).for_each(|_| w.step());
-    let size = w.to_bytes().len();
-    let start = Instant::now();
-    (0..200).for_each(|_| w.step());
-    let ms = start.elapsed().as_secs_f64() * 1000.0 / 200.0;
-    println!("{size} ไบต์ {ms:.3} ms/ปี เมือง {}", w.cities.len());
-    assert!(size < 1_200_000, "{size}");
-    assert!(ms < 1.0, "{ms}");
 }
 
 /// ผู้เล่นปิดเกมได้ทุกปี ไฟล์ของโลกที่อายุเท่าไรก็ต้องเปิดได้

@@ -93,3 +93,20 @@ fn handle(mut stream: TcpStream, root: &Path, base: &str) -> std::io::Result<()>
     )?;
     if method == "GET" { stream.write_all(&body) } else { Ok(()) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_serves_outside_the_game_folder() {
+        let root = Path::new("game");
+        assert_eq!(resolve(root, "/", "/"), Some(root.join("index.html")));
+        assert_eq!(resolve(root, "/", "/assets/a.woff2?v=1"), Some(root.join("assets/a.woff2")));
+        for url in
+            ["/../secret", "/%2e%2e/secret", "/a/../../b", "/..%5csecret", "/c:/windows", "//server/x", "secret", ""]
+        {
+            assert_eq!(resolve(root, "/", url), None, "{url}");
+        }
+    }
+}

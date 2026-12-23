@@ -80,3 +80,26 @@ pub fn set_flag(name: &str, on: bool) {
         let _ = s.set_item(&format!("genesis.set.{name}"), if on { "1" } else { "0" });
     }
 }
+
+/// จำว่าต้องกลับเข้าโลกช่องไหนหลังเปิดหน้าใหม่
+pub fn set_resume(slot: usize) {
+    set_number("resume", slot as f32);
+}
+
+/// อ่านแล้วลืม
+pub fn take_resume() -> Option<usize> {
+    let slot = number("resume", -1.0);
+    storage()?.remove_item("genesis.set.resume").ok()?;
+    (slot >= 0.0 && (slot as usize) < SLOTS).then_some(slot as usize)
+}
+
+pub fn number(name: &str, default: f32) -> f32 {
+    let v = storage().and_then(|s| s.get_item(&format!("genesis.set.{name}")).ok().flatten());
+    v.and_then(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).unwrap_or(default)
+}
+
+pub fn set_number(name: &str, value: f32) {
+    if let Some(s) = storage() {
+        let _ = s.set_item(&format!("genesis.set.{name}"), &value.to_string());
+    }
+}

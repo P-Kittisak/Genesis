@@ -149,7 +149,7 @@ impl World {
         self.tell(EventKind::War, 2, spot, [Some(from), Some(to)], text);
     }
 
-    fn make_peace(&mut self, a: u32, b: u32) {
+    pub(crate) fn make_peace(&mut self, a: u32, b: u32) {
         let year = self.year;
         let r = self.relation_mut(a, b);
         let years = year - r.since;
@@ -167,7 +167,7 @@ impl World {
         self.tell(EventKind::Peace, 2, spot, [Some(a), Some(b)], text);
     }
 
-    fn befriend(&mut self, a: u32, b: u32) {
+    pub(crate) fn befriend(&mut self, a: u32, b: u32) {
         if [a, b].iter().any(|n| self.with_stance(*n, Stance::Ally).len() >= 2) {
             return;
         }

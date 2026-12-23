@@ -2,7 +2,7 @@
 
 use crate::rng::{Rng, fbm, hash2, noise};
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeSet, BinaryHeap};
 
 pub const W: usize = 320;
 pub const H: usize = 200;
@@ -127,6 +127,11 @@ pub struct Map {
     pub regions: [Vec<u16>; 2],
     /// ช่องที่เคยจมน้ำจนเสียแม่น้ำหรือแร่ไปถาวร
     pub drained: Vec<u32>,
+    /// อุณหภูมิและความชื้นที่ผู้เล่นเปลี่ยนถาวร หน่วยเป็นร้อยละ
+    pub warm: Vec<i8>,
+    pub damp: Vec<i8>,
+    /// ช่องที่ผู้เล่นเปิดแม่น้ำหรือวางแร่ไว้
+    pub remade: BTreeSet<u32>,
     /// เพิ่มเมื่อภูมิประเทศเปลี่ยน ให้ตัววาดรู้ว่าต้องส่งใหม่
     pub version: u32,
     /// เพิ่มเฉพาะเมื่อบก ทะเล หรือความสูงเปลี่ยน ไม่ได้บันทึกลงไฟล์
@@ -190,6 +195,9 @@ impl Map {
             land_use: vec![0; n],
             regions: [Vec::new(), Vec::new()],
             drained: Vec::new(),
+            warm: vec![0; n],
+            damp: vec![0; n],
+            remade: BTreeSet::new(),
             version: 0,
             shape: 0,
         };
@@ -356,10 +364,78 @@ impl Map {
         })
     }
 
+    pub fn warmth(&self, i: usize) -> f32 {
+        (self.temp[i] + self.warm[i] as f32 / 100.0).clamp(0.0, 1.0)
+    }
+    pub fn dampness(&self, i: usize) -> f32 {
+        (self.moist[i] + self.damp[i] as f32 / 100.0).clamp(0.0, 1.0)
+    }
+    /// เปลี่ยนภูมิอากาศถาวร ต้องเรียก refresh ตามเอง
+    pub(crate) fn change_climate(&mut self, i: usize, warm: i32, damp: i32) {
+        let add = |v: i8, by: i32| (v as i32 + by).clamp(-100, 100) as i8;
+        (self.warm[i], self.damp[i]) = (add(self.warm[i], warm), add(self.damp[i], damp));
+    }
+
+    pub(crate) fn bury_ore(&mut self, i: usize, res: Res) {
+        self.res[i] = res;
+        self.remade.insert(i as u32);
+    }
+
+    /// เปิดตาน้ำที่ช่องนี้แล้วให้ไหลลงน้ำที่ใกล้ที่สุดตามทางลาด คืน false ถ้าทำไม่ได้
+    pub(crate) fn carve_river(&mut self, start: usize) -> bool {
+        const LONGEST: u32 = 90;
+        if !self.is_land(start) || self.is_river(start) {
+            return false;
+        }
+        let mut best = vec![u32::MAX; W * H];
+        let mut from: Vec<(usize, u8, u32)> = vec![(usize::MAX, NO_FLOW, 0); W * H];
+        let mut heap = BinaryHeap::from([Reverse((0u32, start))]);
+        best[start] = 0;
+        let mut end = None;
+        while let Some(Reverse((cost, i))) = heap.pop() {
+            if cost > best[i] {
+                continue;
+            }
+            if !self.is_land(i) || self.is_river(i) {
+                end = Some(i);
+                break;
+            }
+            if from[i].2 >= LONGEST {
+                continue;
+            }
+            let (x, y) = ((i % W) as i32, (i / W) as i32);
+            for (d, (dx, dy)) in DIRS.iter().enumerate() {
+                let Some(j) = self.idx(x + dx, y + dy) else { continue };
+                let climb = (self.elev[j] - self.elev[i]).max(0.0) * 4000.0;
+                let bend = hash2(91, x + dx, y + dy) * 9.0;
+                let next = cost + 10 + (d % 2 * 4) as u32 + (climb + bend) as u32;
+                if next < best[j] {
+                    best[j] = next;
+                    from[j] = (i, d as u8, from[i].2 + 1);
+                    heap.push(Reverse((next, j)));
+                }
+            }
+        }
+        let Some(mut at) = end else { return false };
+        while at != start {
+            let (back, d, _) = from[at];
+            self.flow[back] = d;
+            self.remade.insert(back as u32);
+            for i in self.around(back).chain([back]) {
+                if self.is_land(i) {
+                    self.change_climate(i, 0, 5);
+                    self.refresh(i);
+                }
+            }
+            at = back;
+        }
+        true
+    }
+
     /// คำนวณภูมิประเทศใหม่หลังความสูงเปลี่ยน
     pub fn refresh(&mut self, i: usize) {
         use Biome::*;
-        let (e, m, t) = (self.elev[i], self.moist[i], self.temp[i]);
+        let (e, m, t) = (self.elev[i], self.dampness(i), self.warmth(i));
         self.biome[i] = if e <= SEA - 0.075 {
             Ocean
         } else if e <= SEA {

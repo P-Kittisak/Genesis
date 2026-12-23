@@ -90,7 +90,7 @@ impl Scene {
                 let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
                 match map.biome[i] {
                     Biome::Mountain if r(1) > 0.5 => {
-                        let snow = map.temp[i] < 0.34 || map.elev[i] > 0.9;
+                        let snow = map.warmth(i) < 0.34 || map.elev[i] > 0.9;
                         let k = (r(2) * 3.99) as usize;
                         let s = if snow { art.snow_mountain[k] } else { art.mountain[k] };
                         let q = Quad::new(s, cx + r(3) * 0.5 - 0.25, cy + r(4) * 0.4 + 0.2);
@@ -117,7 +117,7 @@ impl Scene {
                         Biome::Savanna => art.acacia[pick(2)],
                         Biome::Desert => art.cactus[pick(2)],
                         Biome::Grass if h(4) > 0.55 => art.bush[pick(2)],
-                        _ if map.temp[i] < 0.5 && h(4) > 0.5 => art.pine[pick(3)],
+                        _ if map.warmth(i) < 0.5 && h(4) > 0.5 => art.pine[pick(3)],
                         _ => art.oak[pick(4)],
                     };
                     let q = Quad::new(s, x as f32 + h(1), y as f32 + h(2)).scale(0.62 + h(5) * 0.26);
@@ -207,6 +207,21 @@ impl Scene {
                     out.push(q.scale(0.75 * big).tint(n.color).flip(left));
                 }
             }
+        }
+        for (k, b) in w.beasts.iter().enumerate() {
+            let (x, y) = (b.was.0 + (b.x - b.was.0) * part, b.was.1 + (b.y - b.was.1) * part);
+            if !seen(x, y, 6.0) {
+                continue;
+            }
+            let beat = time * 2.6 + k as f32 * 0.7;
+            let size = 1.5 * (20.0 / cam.zoom).clamp(1.0, 2.6);
+            let high = 1.5 + (beat * std::f32::consts::TAU).sin() * 0.12;
+            let shadow = Quad::new(self.art.shadow, x, y + 0.3).centered().scale(size * 1.3);
+            over.push(shadow.tint([20, 22, 30]).alpha(0.35));
+            // อยู่กับที่จะหันไปมา
+            let left = if b.x == b.was.0 { (time * 0.4 + k as f32).sin() < 0.0 } else { b.x < b.was.0 };
+            let q = Quad::new(self.art.dragon[(beat.fract() > 0.5) as usize], x, y);
+            over.push(q.lift(high).centered().scale(size).flip(left));
         }
     }
 

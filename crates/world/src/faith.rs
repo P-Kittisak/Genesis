@@ -63,7 +63,7 @@ impl World {
         120.0 + 0.8 * self.cities.len() as f32 + 25.0 * self.age() as f32
     }
 
-    fn found_faith(&mut self, id: u32) {
+    pub(crate) fn found_faith(&mut self, id: u32) {
         let n = &self.nations[id as usize];
         let (best, seen) =
             n.seen.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, s)| (Power::ALL[i], *s)).unwrap();

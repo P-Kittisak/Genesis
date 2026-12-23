@@ -86,7 +86,12 @@ impl World {
 
     pub(crate) fn live_cities(&mut self) {
         let year = self.year;
-        let besieged: Vec<u32> = self.units.iter().filter(|u| u.siege).filter_map(|u| u.target).collect();
+        let mut besieged: Vec<u32> = self.units.iter().filter(|u| u.siege).filter_map(|u| u.target).collect();
+        for b in &self.beasts {
+            let near = |c: &&City| (c.x as f32 + 0.5 - b.x).hypot(c.y as f32 + 0.5 - b.y) < 6.0;
+            besieged.extend(self.cities.iter().filter(near).map(|c| c.id));
+        }
+        let cursed: Vec<u32> = self.spells.iter().filter(|s| s.charm == Charm::Curse).map(|s| s.city).collect();
         let mut dead = Vec::new();
         for i in 0..self.cities.len() {
             let cap = self.capacity(&self.cities[i]);
@@ -96,7 +101,9 @@ impl World {
             let c = &mut self.cities[i];
             c.cap = cap;
             let fill = c.pop / cap;
-            if fill < 1.0 {
+            if cursed.contains(&c.id) {
+                c.wound(Cause::Divine, 0.018);
+            } else if fill < 1.0 {
                 c.pop += c.pop * 0.034 * (1.0 + c.grace) * (1.0 - fill) + 0.2;
             } else {
                 let starve = ((fill - 1.0) * 0.12).min(0.12);

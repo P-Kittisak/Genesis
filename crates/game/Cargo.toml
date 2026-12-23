@@ -16,7 +16,10 @@ console_error_panic_hook = "0.1"
 [dependencies.web-sys]
 version = "0.3"
 features = [
-    "CanvasRenderingContext2d", "Document", "VisibilityState", "DomRect", "Element", "EventTarget", "HtmlCanvasElement", "HtmlElement",
+    "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam",
+    "AudioScheduledSourceNode", "BaseAudioContext", "BiquadFilterNode", "BiquadFilterType", "ConvolverNode",
+    "DynamicsCompressorNode", "GainNode", "OscillatorNode", "OscillatorType",
+    "CanvasRenderingContext2d", "Document", "VisibilityState", "DomRect", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement",
     "HtmlInputElement", "ImageData", "KeyboardEvent", "Location", "Performance", "PointerEvent", "Storage", "TextMetrics",
     "WebGl2RenderingContext", "WheelEvent", "Window",
 ]

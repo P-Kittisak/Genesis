@@ -1,7 +1,7 @@
 //! เมาส์ นิ้ว และคีย์บอร์ด
 
 use crate::engine::{self, SPEEDS};
-use gw_world::Power;
+use crate::sound;
 use std::cell::RefCell;
 use web_sys::{KeyboardEvent, PointerEvent};
 
@@ -30,6 +30,10 @@ pub fn down(e: &PointerEvent) {
         if h.down.len() == 1 {
             (h.start, h.dragged) = ((x, y), false);
             h.painting = e.button() == 0 && engine::with(|g| g.molds()).unwrap_or(false);
+            if e.pointer_type() != "mouse" {
+                // ให้เห็นวงของพลังใต้นิ้วก่อนปล่อย
+                engine::with(|g| g.hover(g.power.map(|_| (x, y))));
+            }
             if h.painting && e.pointer_type() == "mouse" {
                 engine::with(|g| {
                     g.hover(Some((x, y)));
@@ -39,7 +43,10 @@ pub fn down(e: &PointerEvent) {
         } else {
             // นิ้วที่สองแตะ เปลี่ยนเป็นเลื่อนและซูม
             (h.dragged, h.painting) = (true, false);
-            engine::with(|g| g.paint(false));
+            engine::with(|g| {
+                g.paint(false);
+                g.hover(None);
+            });
         }
     });
 }
@@ -53,10 +60,14 @@ pub fn moved(e: &PointerEvent) {
         let Some(k) = h.down.iter().position(|d| d.0 == e.pointer_id()) else { return };
         let (ox, oy) = (h.down[k].1, h.down[k].2);
         if h.down.len() == 1 {
-            if (x - h.start.0).hypot(y - h.start.1) > 6.0 && !h.dragged {
+            // นิ้วสั่นกว่าเมาส์
+            let slack = if e.pointer_type() == "mouse" { 6.0 } else { 12.0 };
+            if (x - h.start.0).hypot(y - h.start.1) > slack && !h.dragged {
                 h.dragged = true;
                 if h.painting {
                     engine::with(|g| g.paint(true));
+                } else if e.pointer_type() != "mouse" {
+                    engine::with(|g| g.hover(None));
                 }
             }
             if h.dragged && !h.painting {
@@ -109,12 +120,26 @@ pub fn key(e: &KeyboardEvent) -> bool {
     let code = e.code();
     engine::with(|g| {
         if let Some(k) = code.strip_prefix("Digit").and_then(|d| d.parse::<usize>().ok()) {
-            if let Some(p) = k.checked_sub(1).and_then(|k| Power::ALL.get(k)) {
-                g.power = if g.power == Some(*p) { None } else { Some(*p) };
+            if let Some(k) = k.checked_sub(1).filter(|k| *k < 8) {
+                g.choose(k);
             }
             return true;
         }
         match code.as_str() {
+            "KeyQ" => g.turn_group(-1),
+            "KeyE" => g.turn_group(1),
+            "KeyM" => {
+                let off = !sound::muted();
+                sound::set_muted(off);
+                g.notice = Some(
+                    if off {
+                        "ปิดเสียงแล้ว"
+                    } else {
+                        "เปิดเสียงแล้ว"
+                    }
+                    .into(),
+                );
+            }
             "Space" => g.toggle_pause(),
             "BracketLeft" | "Comma" => g.speed = g.speed.saturating_sub(1),
             "BracketRight" | "Period" => g.speed = (g.speed + 1).min(SPEEDS.len() - 1),

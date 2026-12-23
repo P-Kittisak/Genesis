@@ -1,12 +1,16 @@
 //! เอฟเฟกต์ของพลังพระเจ้าและบรรยากาศของเมือง
 
+#![allow(clippy::too_many_arguments)]
+
 use crate::gl::Quad;
 use gw_view::Camera;
 use gw_view::art::{Art, Sprite};
 use gw_world::rng::Rng;
-use gw_world::{Power, World};
+use gw_world::{Charm, Power, World};
 use std::f32::consts::TAU;
 
+/// ละอองหนึ่งเม็ด อายุติดลบคือยังไม่ถึงเวลาปรากฏ
+#[derive(Clone, Copy)]
 struct Mote {
     x: f32,
     y: f32,
@@ -23,11 +27,57 @@ struct Mote {
     bright: bool,
 }
 
+impl Mote {
+    fn new(sprite: Sprite, x: f32, y: f32, z: f32) -> Mote {
+        Mote {
+            x,
+            y,
+            z,
+            v: [0.0; 3],
+            fall: 0.0,
+            age: 0.0,
+            life: 1.0,
+            size: 1.0,
+            grow: 0.0,
+            color: [255; 3],
+            alpha: 1.0,
+            sprite,
+            bright: false,
+        }
+    }
+    fn fly(mut self, v: [f32; 3], fall: f32) -> Mote {
+        (self.v, self.fall) = (v, fall);
+        self
+    }
+    fn after(mut self, wait: f32) -> Mote {
+        self.age = -wait;
+        self
+    }
+    fn life(mut self, life: f32) -> Mote {
+        self.life = life;
+        self
+    }
+    fn size(mut self, size: f32, grow: f32) -> Mote {
+        (self.size, self.grow) = (size, grow);
+        self
+    }
+    fn color(mut self, color: [u8; 3], alpha: f32) -> Mote {
+        (self.color, self.alpha) = (color, alpha);
+        self
+    }
+    fn bright(mut self, on: bool) -> Mote {
+        self.bright = on;
+        self
+    }
+}
+
 struct Show {
     power: Power,
     x: f32,
     y: f32,
     age: f32,
+    /// ผลที่ตามมา ณ จุดอื่น เช่นเมืองอื่นของอาณาจักรเดียวกัน หรือช่องที่ไฟลามไปถึง
+    echo: bool,
 }
 
 struct Bolt {
@@ -45,6 +95,22 @@ struct Launch {
 const MOST: usize = 5000;
 /// วินาทีที่อุกกาบาตใช้ตกถึงพื้น
 pub const METEOR_FALL: f32 = 1.15;
+const ECLIPSE: f32 = 5.5;
+const GOLD: [u8; 3] = [255, 226, 140];
+const EMBER: [u8; 3] = [255, 168, 70];
+const FOAM: [u8; 3] = [226, 242, 250];
+
+/// วินาทีที่แต่ละพลังแสดงผล
+fn length(p: Power) -> f32 {
+    match p {
+        Power::Eclipse => ECLIPSE,
+        Power::Volcano => 4.0,
+        Power::Rain | Power::Storm | Power::Locusts => 3.4,
+        Power::Appear | Power::Drought | Power::Fire => 2.8,
+        Power::Manna | Power::Chill | Power::Warmth => 2.2,
+        _ => 1.8,
+    }
+}
 
 pub struct Fx {
     motes: Vec<Mote>,
@@ -64,7 +130,7 @@ impl Fx {
     }
 
     pub fn cast(&mut self, power: Power, x: f32, y: f32) {
-        self.shows.push(Show { power, x, y, age: 0.0 });
+        self.shows.push(Show { power, x, y, age: 0.0, echo: false });
         if power == Power::Lightning {
             let mut points = vec![(x, y, 0.0)];
             let mut lean = 0.0;
@@ -82,6 +148,23 @@ impl Fx {
         }
     }
 
+    /// แสดงผลที่ตามมา ณ จุดอื่น หลังรอ `wait` วินาที
+    pub fn echo(&mut self, power: Power, x: f32, y: f32, wait: f32) {
+        self.shows.push(Show { power, x, y, age: -wait, echo: true });
+    }
+
+    /// คลื่นซัดจากช่องทะเลไปในทิศที่กำหนด
+    pub fn wave(&mut self, art: &Art, x: f32, y: f32, toward: (f32, f32)) {
+        for k in 0..5 {
+            let (dx, dy) = self.inside(0.6);
+            let (speed, wait) = (self.rng.between(2.2, 3.4), k as f32 * 0.16 + self.rng.f32() * 0.2);
+            let from = (x + dx - toward.0 * 1.6, y + dy - toward.1 * 1.6);
+            let m = Mote::new(art.puff, from.0, from.1, 0.3).fly([toward.0 * speed, toward.1 * speed, 0.9], 1.4);
+            let color = if k % 2 == 0 { FOAM } else { [122, 186, 224] };
+            self.push(m.after(wait).life(1.3).size(0.9, 0.9).color(color, 0.85));
+        }
+    }
+
     pub fn launch(&mut self, x: f32, y: f32, color: [u8; 3]) {
         self.launches.push(Launch { x, y, age: 0.0, color });
     }
@@ -89,31 +172,18 @@ impl Fx {
     /// อุกกาบาตถึงพื้นแล้ว
     pub fn impact(&mut self, art: &Art, x: f32, y: f32) {
         self.shake = 1.0;
-        self.burst(art.glow, x, y, 1, 0.0, 9.0, [255, 240, 200], 0.9, true);
+        self.flash(art, x, y, 9.0, [255, 240, 200], 0.9);
         for _ in 0..170 {
             let (a, s) = (self.rng.between(0.0, TAU), self.rng.between(1.0, 8.0));
             let hot = self.rng.chance(0.55);
-            let m = Mote {
-                x,
-                y,
-                z: 0.2,
-                v: [a.cos() * s, a.sin() * s * 0.7, self.rng.between(2.0, 9.0)],
-                fall: 11.0,
-                age: 0.0,
-                life: self.rng.between(0.6, 1.7),
-                size: self.rng.between(0.3, 0.9),
-                grow: if hot { -0.2 } else { 0.7 },
-                color: if hot { [255, 168, 70] } else { [96, 78, 72] },
-                alpha: 0.9,
-                sprite: art.puff,
-                bright: hot,
-            };
-            self.push(m);
+            let v = [a.cos() * s, a.sin() * s * 0.7, self.rng.between(2.0, 9.0)];
+            let (life, size) = (self.rng.between(0.6, 1.7), self.rng.between(0.3, 0.9));
+            let m = Mote::new(art.puff, x, y, 0.2).fly(v, 11.0).life(life).size(size, if hot { -0.2 } else { 0.7 });
+            self.push(m.color(if hot { EMBER } else { [96, 78, 72] }, 0.9).bright(hot));
         }
         for _ in 0..90 {
             let (a, d) = (self.rng.between(0.0, TAU), self.rng.between(0.0, 5.0));
-            let (sx, sy) = (x + a.cos() * d, y + a.sin() * d * 0.8);
-            self.smoke(art, sx, sy, [70, 60, 60], 1.6, 3.4);
+            self.smoke(art, x + a.cos() * d, y + a.sin() * d * 0.8, [70, 60, 60], 1.6, 3.4);
         }
     }
 
@@ -123,66 +193,49 @@ impl Fx {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn burst(
-        &mut self,
-        s: Sprite,
-        x: f32,
-        y: f32,
-        n: usize,
-        speed: f32,
-        size: f32,
-        color: [u8; 3],
-        life: f32,
-        bright: bool,
-    ) {
+    /// แสงวาบอยู่กับที่
+    fn flash(&mut self, art: &Art, x: f32, y: f32, size: f32, color: [u8; 3], life: f32) {
+        self.push(Mote::new(art.glow, x, y, 0.1).life(life).size(size, 0.0).color(color, 1.0).bright(true));
+    }
+
+    /// กระจายออกรอบจุดแล้วตกลงพื้น
+    fn burst(&mut self, s: Sprite, (x, y): (f32, f32), n: usize, speed: f32, size: f32, color: [u8; 3], life: f32) {
         for _ in 0..n {
             let a = self.rng.between(0.0, TAU);
             let k = self.rng.between(0.3, 1.0) * speed;
             let v = [a.cos() * k, a.sin() * k * 0.7, self.rng.between(0.2, 1.0) * speed];
             let life = life * self.rng.between(0.7, 1.2);
-            self.push(Mote {
-                x,
-                y,
-                z: 0.1,
-                v,
-                fall: speed * 1.2,
-                age: 0.0,
-                life,
-                size,
-                grow: 0.0,
-                color,
-                alpha: 1.0,
-                sprite: s,
-                bright,
-            });
+            let m = Mote::new(s, x, y, 0.1).fly(v, speed * 1.2);
+            self.push(m.life(life).size(size, 0.0).color(color, 1.0).bright(true));
         }
     }
 
     fn smoke(&mut self, art: &Art, x: f32, y: f32, color: [u8; 3], size: f32, life: f32) {
         let v = [self.rng.between(0.05, 0.3), 0.0, self.rng.between(0.3, 0.8)];
         let life = life * self.rng.between(0.6, 1.1);
-        self.push(Mote {
-            x,
-            y,
-            z: 0.2,
-            v,
-            fall: 0.0,
-            age: 0.0,
-            life,
-            size: size * 0.6,
-            grow: size * 0.6,
-            color,
-            alpha: 0.62,
-            sprite: art.puff,
-            bright: false,
-        });
+        let m = Mote::new(art.puff, x, y, 0.2).fly(v, 0.0).life(life);
+        self.push(m.size(size * 0.6, size * 0.6).color(color, 0.62));
+    }
+
+    fn rise(&mut self, sprite: Sprite, x: f32, y: f32, color: [u8; 3], size: f32) {
+        let v = [0.0, 0.0, self.rng.between(0.9, 2.4)];
+        let life = self.rng.between(0.6, 1.3);
+        self.push(Mote::new(sprite, x, y, 0.1).fly(v, 0.0).life(life).size(size, 0.0).color(color, 1.0));
+    }
+
+    fn fire(&mut self, art: &Art, x: f32, y: f32) {
+        let k = self.rng.range(0, 3) as usize;
+        self.push(Mote::new(art.flame[k], x, y, 0.1).fly([0.0, 0.0, 0.25], 0.0).life(0.7).size(0.8, -0.4));
+        self.smoke(art, x, y, [80, 72, 72], 0.6, 1.4);
     }
 
     pub fn update(&mut self, dt: f32, art: &Art) {
         self.shake = (self.shake - dt * 1.1).max(0.0);
         for m in &mut self.motes {
             m.age += dt;
+            if m.age < 0.0 {
+                continue;
+            }
             m.v[2] -= m.fall * dt;
             m.x += m.v[0] * dt;
             m.y += m.v[1] * dt;
@@ -197,11 +250,13 @@ impl Fx {
 
         let mut shows = std::mem::take(&mut self.shows);
         for s in &mut shows {
-            let first = s.age == 0.0;
+            let first = s.age <= 0.0;
             s.age += dt;
-            self.perform(s, first, dt, art);
+            if s.age > 0.0 {
+                if s.echo { self.answer(s, first, dt, art) } else { self.perform(s, first, dt, art) }
+            }
         }
-        shows.retain(|s| s.age < if s.power == Power::Rain { 3.4 } else { 1.8 });
+        shows.retain(|s| s.age < if s.echo { 1.6 } else { length(s.power) });
         self.shows.append(&mut shows);
 
         let mut launches = std::mem::take(&mut self.launches);
@@ -210,21 +265,8 @@ impl Fx {
             let z = rocket_height(l.age);
             for _ in 0..self.count(90.0 * dt) {
                 let (dx, dy) = (self.rng.between(-0.12, 0.12), self.rng.between(-0.7, 0.7));
-                self.push(Mote {
-                    x: l.x + dx,
-                    y: l.y,
-                    z: (z - 0.2).max(0.0),
-                    v: [dy, dy * 0.4, -0.6],
-                    fall: 0.0,
-                    age: 0.0,
-                    life: 1.5,
-                    size: 0.5,
-                    grow: 0.8,
-                    color: [236, 226, 214],
-                    alpha: 0.6,
-                    sprite: art.puff,
-                    bright: false,
-                });
+                let m = Mote::new(art.puff, l.x + dx, l.y, (z - 0.2).max(0.0)).fly([dy, dy * 0.4, -0.6], 0.0);
+                self.push(m.life(1.5).size(0.5, 0.8).color([236, 226, 214], 0.6));
             }
         }
         launches.retain(|l| l.age < 9.0);
@@ -236,115 +278,316 @@ impl Fx {
         (expected + self.rng.f32()) as usize
     }
 
+    fn inside(&mut self, r: f32) -> (f32, f32) {
+        let (a, d) = (self.rng.between(0.0, TAU), self.rng.f32().sqrt() * r);
+        (a.cos() * d, a.sin() * d)
+    }
+
+    /// ก้อนเมฆลอยอยู่เหนือวงรัศมี
+    fn clouds(&mut self, art: &Art, (x, y): (f32, f32), r: f32, n: usize, color: [u8; 3], life: f32) {
+        for k in 0..n {
+            let (dx, dy) = self.inside(r);
+            let (high, size) = (self.rng.f32(), self.rng.between(1.2, 2.2));
+            let m = Mote::new(art.cloud[k % 2], x + dx - 1.0, y + dy * 0.8, 4.8 + high).fly([0.6, 0.0, 0.0], 0.0);
+            self.push(m.after(0.03 * k as f32).life(life).size(size, 0.1).color(color, 0.85));
+        }
+    }
+
+    /// ของที่โปรยช้าๆ จากฟ้า
+    fn sprinkle(&mut self, s: Sprite, (x, y): (f32, f32), r: f32, n: usize, color: [u8; 3], size: f32) {
+        for _ in 0..n {
+            let (dx, dy) = self.inside(r);
+            let v = [self.rng.between(-0.5, 0.5), 0.0, -self.rng.between(2.2, 3.4)];
+            self.push(Mote::new(s, x + dx, y + dy, 3.6).fly(v, 0.05).life(1.3).size(size, 0.0).color(color, 1.0));
+        }
+    }
+
+    /// ของที่ลอยขึ้นทั่ววง
+    fn lifts(&mut self, s: Sprite, (x, y): (f32, f32), r: f32, n: usize, color: [u8; 3], size: f32) {
+        for _ in 0..n {
+            let (dx, dy) = self.inside(r);
+            self.rise(s, x + dx, y + dy, color, size);
+        }
+    }
+
+    fn smokes(&mut self, art: &Art, (x, y): (f32, f32), r: f32, n: usize, color: [u8; 3], size: f32, life: f32) {
+        for _ in 0..n {
+            let (dx, dy) = self.inside(r);
+            self.smoke(art, x + dx, y + dy, color, size, life);
+        }
+    }
+
+    /// ลำแสงจากฟ้าลงพื้น
+    fn beam(&mut self, art: &Art, (x, y): (f32, f32), width: f32, color: [u8; 3], life: f32) {
+        for k in 0..12 {
+            let m = Mote::new(art.glow, x, y, k as f32 * 0.8).life(life).size(width * (0.5 + k as f32 * 0.05), 0.0);
+            self.push(m.color(color, 0.42).bright(true));
+        }
+    }
+
     fn perform(&mut self, s: &Show, first: bool, dt: f32, art: &Art) {
         let r = s.power.radius();
-        let (x, y) = (s.x, s.y);
+        let at = (s.x, s.y);
+        let (x, y) = at;
+        // พลังส่วนใหญ่ปล่อยละอองช่วงแรกแล้วปล่อยให้จางเอง
+        let live = s.age < length(s.power) - 0.6;
+        let go = if live { dt } else { 0.0 };
+        let n = |fx: &mut Fx, rate: f32| fx.count(rate * go);
         match s.power {
             Power::Rain => {
-                if s.age < 2.6 {
-                    for _ in 0..self.count(760.0 * dt) {
-                        let (dx, dy) = self.inside(r);
-                        self.push(Mote {
-                            x: x + dx + 0.6,
-                            y: y + dy,
-                            z: 5.0,
-                            v: [-0.8, 0.0, -11.0],
-                            fall: 0.1,
-                            age: 0.0,
-                            life: 0.5,
-                            size: 1.5,
-                            grow: 0.0,
-                            color: [224, 240, 255],
-                            alpha: 1.0,
-                            sprite: art.drop,
-                            bright: false,
-                        });
-                    }
-                }
                 if first {
-                    for k in 0..16 {
-                        let (dx, dy) = self.inside(r);
-                        let (high, size) = (self.rng.f32(), self.rng.between(1.2, 2.2));
-                        self.push(Mote {
-                            x: x + dx - 1.0,
-                            y: y + dy * 0.8,
-                            z: 4.8 + high,
-                            v: [0.6, 0.0, 0.0],
-                            fall: 0.0,
-                            age: -0.03 * k as f32,
-                            life: 3.2,
-                            size,
-                            grow: 0.1,
-                            color: [178, 188, 208],
-                            alpha: 0.85,
-                            sprite: art.cloud[k % 2],
-                            bright: false,
-                        });
-                    }
+                    self.clouds(art, at, r, 16, [178, 188, 208], 3.2);
                 }
-            }
-            Power::Bless => {
-                if first {
-                    self.burst(art.glow, x, y, 1, 0.0, r * 0.75, [255, 226, 140], 1.6, true);
-                }
-                if s.age < 1.3 {
-                    for _ in 0..self.count(130.0 * dt) {
-                        let (dx, dy) = self.inside(r);
-                        self.rise(art.star, x + dx, y + dy, [255, 234, 150], 0.5);
-                    }
-                }
-            }
-            Power::Inspire => {
-                if first {
-                    self.burst(art.glow, x, y, 1, 0.0, 3.0, [150, 200, 255], 1.6, true);
-                    self.burst(art.star, x, y, 26, 2.6, 0.6, [190, 224, 255], 1.2, true);
-                }
-                for _ in 0..self.count(120.0 * dt) {
-                    let (dx, dy) = self.inside(0.8);
-                    self.rise(art.spark, x + dx, y + dy, [190, 224, 255], 0.9);
-                }
-            }
-            Power::Raise | Power::Lower => {
-                if first {
-                    self.shake = self.shake.max(0.12);
-                    for _ in 0..42 {
-                        let (dx, dy) = self.inside(r);
-                        let c = if s.power == Power::Raise { [176, 148, 112] } else { [196, 222, 234] };
-                        self.smoke(art, x + dx, y + dy, c, 1.9, 1.3);
-                    }
+                for _ in 0..n(self, 760.0) {
+                    let (dx, dy) = self.inside(r);
+                    let m = Mote::new(art.drop, x + dx + 0.6, y + dy, 5.0).fly([-0.8, 0.0, -11.0], 0.1);
+                    self.push(m.life(0.5).size(1.5, 0.0).color([224, 240, 255], 1.0));
                 }
             }
             Power::Lightning => {
                 if first {
-                    self.burst(art.glow, x, y, 1, 0.0, 6.0, [214, 226, 255], 0.35, true);
-                    self.burst(art.spark, x, y, 40, 5.0, 0.8, [255, 240, 180], 0.7, true);
+                    self.flash(art, x, y, 6.0, [214, 226, 255], 0.35);
+                    self.burst(art.spark, at, 40, 5.0, 0.8, [255, 240, 180], 0.7);
                 }
-                if s.age < 1.6 {
-                    for _ in 0..self.count(26.0 * dt) {
-                        let (dx, dy) = self.inside(r * 0.8);
-                        self.fire(art, x + dx, y + dy);
+                for _ in 0..n(self, 30.0) {
+                    let (dx, dy) = self.inside(r * 0.8);
+                    self.fire(art, x + dx, y + dy);
+                }
+            }
+            Power::Drought => {
+                if first {
+                    self.flash(art, x, y, r * 0.8, [255, 178, 84], 2.6);
+                }
+                let k = n(self, 90.0);
+                self.lifts(art.spark, at, r, k, [255, 214, 130], 0.7);
+                let k = n(self, 40.0);
+                self.smokes(art, at, r, k, [214, 178, 120], 1.2, 1.6);
+            }
+            Power::Storm => {
+                if first {
+                    self.clouds(art, at, r, 12, [120, 128, 148], 3.2);
+                }
+                self.shake = self.shake.max(if live { 0.2 } else { 0.0 });
+                // ฝุ่นหมุนรอบแกน ยิ่งสูงยิ่งกว้าง และทั้งกรวยเดินวนไปด้วย
+                let (cx, cy) = (x + (s.age * 1.7).cos() * r * 0.4, y + (s.age * 1.7).sin() * r * 0.3);
+                for _ in 0..n(self, 420.0) {
+                    let (h, a) = (self.rng.f32(), self.rng.between(0.0, TAU));
+                    let wide = 0.25 + h * h * 2.4;
+                    let spin = 5.0 + 5.0 * (1.0 - h);
+                    let m = Mote::new(art.puff, cx + a.cos() * wide, cy + a.sin() * wide * 0.45, 0.1 + h * 5.0);
+                    let v = [-a.sin() * spin * wide.min(1.0), a.cos() * spin * wide.min(1.0) * 0.45, 0.8];
+                    let c = if self.rng.chance(0.5) { [168, 174, 188] } else { [122, 126, 140] };
+                    self.push(m.fly(v, 0.0).life(0.32).size(0.5 + h * 0.8, 0.0).color(c, 0.7));
+                }
+            }
+            Power::Tsunami => {
+                self.shake = self.shake.max(if live { 0.35 } else { 0.0 });
+            }
+            Power::Chill => {
+                let k = n(self, 190.0);
+                self.sprinkle(art.star, at, r, k, [226, 242, 255], 0.55);
+                if first {
+                    self.flash(art, x, y, r * 0.7, [120, 170, 230], 1.6);
+                }
+            }
+            Power::Warmth => {
+                if first {
+                    self.flash(art, x, y, r * 0.75, [255, 160, 90], 1.8);
+                }
+                let k = n(self, 90.0);
+                self.lifts(art.spark, at, r, k, [255, 190, 110], 0.8);
+            }
+            // วาดท้องฟ้ามืดใน draw
+            Power::Eclipse => {}
+            Power::Raise | Power::Lower | Power::Level => {
+                if first {
+                    self.shake = self.shake.max(0.12);
+                    let c = if s.power == Power::Lower { [196, 222, 234] } else { [176, 148, 112] };
+                    self.smokes(art, at, r, 42, c, 1.9, 1.3);
+                }
+            }
+            Power::Forest => {
+                if first {
+                    self.smokes(art, at, r, 20, [120, 164, 84], 1.4, 1.0);
+                }
+                let k = n(self, 110.0);
+                self.lifts(art.spark, at, r, k, [176, 230, 110], 0.8);
+            }
+            Power::River => {
+                if first {
+                    self.burst(art.drop, at, 50, 4.0, 1.3, [150, 214, 255], 1.0);
+                }
+            }
+            Power::Ore => {
+                if first {
+                    self.shake = self.shake.max(0.1);
+                    self.smokes(art, at, r, 16, [150, 132, 118], 1.2, 1.0);
+                    self.burst(art.star, at, 24, 3.0, 0.6, [170, 226, 255], 1.1);
+                }
+                let k = n(self, 30.0);
+                self.lifts(art.star, at, r, k, [255, 236, 160], 0.5);
+            }
+            Power::Quake => {
+                self.shake = self.shake.max(if live { 0.85 } else { 0.0 });
+                let k = n(self, 150.0);
+                self.smokes(art, at, r, k, [186, 160, 126], 1.7, 1.4);
+            }
+            Power::Volcano => {
+                if first {
+                    self.flash(art, x, y, 7.0, [255, 190, 110], 0.8);
+                }
+                self.shake = self.shake.max(if live { 0.45 } else { 0.0 });
+                for _ in 0..n(self, 150.0) {
+                    let (a, k) = (self.rng.between(0.0, TAU), self.rng.between(0.4, 2.8));
+                    let v = [a.cos() * k, a.sin() * k * 0.7, self.rng.between(4.0, 8.5)];
+                    let (size, green) = (self.rng.between(0.35, 0.8), self.rng.range(90, 190) as u8);
+                    let m = Mote::new(art.puff, x, y, 1.0).fly(v, 9.0).life(1.5).size(size, -0.25);
+                    self.push(m.color([255, green, 50], 0.95).bright(true));
+                }
+                for _ in 0..n(self, 34.0) {
+                    let v = [self.rng.between(0.2, 0.9), 0.0, self.rng.between(1.4, 2.6)];
+                    let m = Mote::new(art.puff, x, y, 1.6).fly(v, 0.0).life(2.4).size(1.0, 2.6);
+                    self.push(m.color([72, 64, 66], 0.7));
+                }
+            }
+            Power::Bless => {
+                if first {
+                    self.flash(art, x, y, r * 0.75, GOLD, 1.6);
+                }
+                let k = n(self, 130.0);
+                self.lifts(art.star, at, r, k, [255, 234, 150], 0.5);
+            }
+            Power::Manna => {
+                if first {
+                    self.flash(art, x, y, r * 0.7, [255, 214, 130], 1.8);
+                }
+                let k = n(self, 130.0);
+                self.sprinkle(art.spark, at, r, k, [255, 224, 140], 1.3);
+            }
+            Power::Elixir => {
+                if first {
+                    self.flash(art, x, y, r * 0.55, [110, 230, 180], 1.6);
+                    self.burst(art.drop, at, 40, 4.4, 1.2, [150, 255, 210], 1.0);
+                }
+                let k = n(self, 130.0);
+                self.lifts(art.star, at, r, k, [160, 255, 214], 0.5);
+            }
+            Power::Ward => {
+                // โดมแสงครอบเมือง
+                if first {
+                    for k in 0..90 {
+                        let (a, h) = (k as f32 * 2.399_963, (k as f32 + 0.5) / 90.0);
+                        let wide = (1.0 - h * h).sqrt() * 2.6;
+                        let m = Mote::new(art.star, x + a.cos() * wide, y + a.sin() * wide * 0.7, h * 2.6);
+                        self.push(m.after(h * 0.5).life(1.3).size(0.55, 0.0).color([200, 226, 255], 1.0).bright(true));
                     }
+                    self.flash(art, x, y, 2.6, GOLD, 1.5);
+                }
+            }
+            Power::Tribe => {
+                if first {
+                    self.beam(art, at, 1.4, GOLD, 1.5);
+                    self.burst(art.star, at, 30, 2.4, 0.6, GOLD, 1.2);
+                }
+                let k = n(self, 40.0);
+                self.lifts(art.heart, at, 1.2, k / 2, [255; 3], 0.6);
+            }
+            Power::Guide => {
+                if first {
+                    self.beam(art, at, 0.9, [190, 224, 255], 1.7);
+                    self.flash(art, x, y, 1.6, [230, 240, 255], 1.7);
+                }
+                let k = n(self, 40.0);
+                self.sprinkle(art.star, at, r * 0.6, k, [240, 246, 255], 0.6);
+            }
+            Power::Prophet => {
+                if first {
+                    self.beam(art, at, 1.1, GOLD, 1.6);
+                }
+                let k = n(self, 70.0);
+                self.lifts(art.star, at, 1.6, k, [255, 240, 190], 0.6);
+            }
+            Power::Appear => {
+                if first {
+                    self.beam(art, at, 2.8, [255, 236, 180], 2.7);
+                    self.flash(art, x, y, r * 0.8, GOLD, 2.6);
+                }
+                let k = n(self, 160.0);
+                self.sprinkle(art.star, at, r * 0.8, k, [255, 244, 200], 0.6);
+            }
+            Power::Inspire => {
+                if first {
+                    self.flash(art, x, y, 3.0, [150, 200, 255], 1.6);
+                    self.burst(art.star, at, 26, 2.6, 0.6, [190, 224, 255], 1.2);
+                }
+                let k = n(self, 120.0);
+                self.lifts(art.spark, at, 0.8, k, [190, 224, 255], 0.9);
+            }
+            Power::Sage => self.realm(first, at, 70.0 * go, art, art.star, [255, 214, 90], 0.7),
+            Power::Soothe => self.realm(first, at, 60.0 * go, art, art.star, [150, 206, 255], 0.5),
+            Power::Embolden => self.realm(first, at, 90.0 * go, art, art.spark, [255, 116, 84], 1.1),
+            Power::Friendship => self.realm(first, at, 26.0 * go, art, art.heart, [255; 3], 0.9),
+            Power::Peace => self.realm(first, at, 60.0 * go, art, art.star, [255; 3], 0.6),
+            Power::Provoke => {
+                if first {
+                    self.flash(art, x, y, 2.6, [255, 70, 50], 1.4);
+                }
+                let k = n(self, 60.0);
+                self.smokes(art, at, 1.8, k, [176, 48, 40], 1.6, 1.6);
+            }
+            Power::Revolt => {
+                if first {
+                    self.burst(art.spark, at, 36, 3.6, 1.0, [255, 140, 90], 1.0);
+                }
+                for _ in 0..n(self, 26.0) {
+                    let (dx, dy) = self.inside(1.8);
+                    self.fire(art, x + dx, y + dy);
                 }
             }
             Power::Plague => {
-                if s.age < 1.4 {
-                    for _ in 0..self.count(60.0 * dt) {
-                        let (dx, dy) = self.inside(2.4);
-                        self.smoke(art, x + dx, y + dy, [134, 188, 60], 2.0, 2.2);
-                    }
-                    for _ in 0..self.count(7.0 * dt) {
-                        let (dx, dy) = self.inside(2.0);
-                        self.rise(art.skull, x + dx, y + dy, [255, 255, 255], 0.8);
-                    }
+                let k = n(self, 60.0);
+                self.smokes(art, at, 2.4, k, [134, 188, 60], 2.0, 2.2);
+                let k = n(self, 7.0);
+                self.lifts(art.skull, at, 2.0, k, [255; 3], 0.8);
+            }
+            Power::Locusts => {
+                for _ in 0..n(self, 620.0) {
+                    let (dx, dy) = self.inside(r);
+                    let v = [self.rng.between(3.0, 6.5), self.rng.between(-1.4, 1.4), self.rng.between(-0.8, 0.8)];
+                    let high = self.rng.between(0.2, 1.8);
+                    let c = if self.rng.chance(0.4) { [104, 116, 40] } else { [44, 42, 22] };
+                    self.push(Mote::new(art.spark, x + dx - 2.0, y + dy, high).fly(v, 0.0).life(0.7).color(c, 1.0));
                 }
             }
-            Power::Quake => {
-                if s.age < 1.3 {
-                    self.shake = self.shake.max(0.85);
-                    for _ in 0..self.count(150.0 * dt) {
-                        let (dx, dy) = self.inside(r);
-                        self.smoke(art, x + dx, y + dy, [186, 160, 126], 1.7, 1.4);
-                    }
+            Power::Fire => {
+                if first {
+                    self.flash(art, x, y, 4.0, [255, 150, 70], 0.9);
+                    self.burst(art.spark, at, 40, 4.0, 1.0, EMBER, 0.9);
+                }
+                for _ in 0..n(self, 60.0) {
+                    let (dx, dy) = self.inside(r);
+                    self.fire(art, x + dx, y + dy);
+                }
+            }
+            Power::Curse => {
+                if first {
+                    self.flash(art, x, y, 2.6, [150, 70, 220], 1.6);
+                }
+                let k = n(self, 50.0);
+                self.smokes(art, at, 2.0, k, [92, 48, 132], 1.8, 1.8);
+                let k = n(self, 6.0);
+                self.lifts(art.skull, at, 1.6, k, [214, 176, 255], 0.7);
+            }
+            Power::Darkness => {
+                let k = n(self, 90.0);
+                self.smokes(art, at, 3.0, k, [22, 16, 34], 2.6, 2.2);
+            }
+            Power::Dragon => {
+                if first {
+                    self.shake = self.shake.max(0.5);
+                    self.flash(art, x, y, 5.0, [255, 120, 60], 1.0);
+                    self.burst(art.puff, at, 70, 5.0, 0.6, [255, 130, 50], 1.1);
+                    self.smokes(art, at, r, 40, [66, 52, 52], 2.0, 2.0);
                 }
             }
             Power::Meteor => {
@@ -354,71 +597,80 @@ impl Fx {
                     for _ in 0..self.count(200.0 * dt) {
                         let (dx, dy) = self.inside(0.4);
                         let hot = self.rng.chance(0.7);
-                        self.push(Mote {
-                            x: mx + dx,
-                            y,
-                            z: mz + dy + 0.4,
-                            v: [1.4, 0.0, 2.2],
-                            fall: 0.0,
-                            age: 0.0,
-                            life: if hot { 0.4 } else { 0.9 },
-                            size: 1.2,
-                            grow: if hot { -1.0 } else { 0.8 },
-                            color: if hot { [255, 172, 72] } else { [120, 104, 100] },
-                            alpha: 0.7,
-                            sprite: art.puff,
-                            bright: hot,
-                        });
+                        let m = Mote::new(art.puff, mx + dx, y, mz + dy + 0.4).fly([1.4, 0.0, 2.2], 0.0);
+                        let m = m.life(if hot { 0.4 } else { 0.9 }).size(1.2, if hot { -1.0 } else { 0.8 });
+                        self.push(m.color(if hot { [255, 172, 72] } else { [120, 104, 100] }, 0.7).bright(hot));
                     }
+                }
+            }
+            Power::Judgement => {
+                if first {
+                    self.shake = 0.8;
                 }
             }
         }
     }
 
-    fn inside(&mut self, r: f32) -> (f32, f32) {
-        let (a, d) = (self.rng.between(0.0, TAU), self.rng.f32().sqrt() * r);
-        (a.cos() * d, a.sin() * d)
-    }
-    fn rise(&mut self, sprite: Sprite, x: f32, y: f32, color: [u8; 3], size: f32) {
-        let v = [0.0, 0.0, self.rng.between(0.9, 2.4)];
-        let life = self.rng.between(0.6, 1.3);
-        self.push(Mote {
-            x,
-            y,
-            z: 0.1,
-            v,
-            fall: 0.0,
-            age: 0.0,
-            life,
-            size,
-            grow: 0.0,
-            color,
-            alpha: 1.0,
-            sprite,
-            bright: false,
-        });
-    }
-    fn fire(&mut self, art: &Art, x: f32, y: f32) {
-        let k = self.rng.range(0, 3) as usize;
-        self.push(Mote {
-            x,
-            y,
-            z: 0.1,
-            v: [0.0, 0.0, 0.25],
-            fall: 0.0,
-            age: 0.0,
-            life: 0.7,
-            size: 0.8,
-            grow: -0.4,
-            color: [255; 3],
-            alpha: 1.0,
-            sprite: art.flame[k],
-            bright: false,
-        });
-        self.smoke(art, x, y, [80, 72, 72], 0.6, 1.4);
+    /// พลังที่ลงกับทั้งอาณาจักร เริ่มจากเมืองที่เลือก
+    fn realm(&mut self, first: bool, at: (f32, f32), expected: f32, art: &Art, s: Sprite, color: [u8; 3], size: f32) {
+        if first {
+            let glow = if s == art.heart { [255, 130, 160] } else { color };
+            self.flash(art, at.0, at.1, 2.4, glow, 1.5);
+            self.burst(art.star, at, 20, 2.4, 0.5, glow, 1.1);
+        }
+        let n = self.count(expected);
+        self.lifts(s, at, 1.7, n, color, size);
     }
 
-    /// ควันโรงงาน โรค และไฟสงครามในเมืองที่มองเห็น
+    fn answer(&mut self, s: &Show, first: bool, dt: f32, art: &Art) {
+        let at = (s.x, s.y);
+        let live = s.age < 1.1;
+        let n = |fx: &mut Fx, rate: f32| if live { fx.count(rate * dt) } else { 0 };
+        let (sprite, color, size) = match s.power {
+            Power::Fire => {
+                for _ in 0..n(self, 4.0) {
+                    let (dx, dy) = self.inside(0.5);
+                    self.fire(art, s.x + dx, s.y + dy);
+                }
+                return;
+            }
+            Power::River => {
+                if first {
+                    self.burst(art.drop, at, 5, 2.0, 1.1, [150, 214, 255], 0.8);
+                }
+                return;
+            }
+            Power::Judgement => {
+                if first {
+                    self.beam(art, at, 0.9, [255, 84, 60], 1.3);
+                    self.smokes(art, at, 1.2, 6, [60, 44, 44], 1.4, 1.8);
+                }
+                return;
+            }
+            Power::Bless => {
+                if first {
+                    self.beam(art, at, 0.9, GOLD, 1.3);
+                }
+                (art.star, GOLD, 0.5)
+            }
+            Power::Darkness | Power::Provoke => {
+                let c = if s.power == Power::Provoke { [176, 48, 40] } else { [22, 16, 34] };
+                let k = n(self, 14.0);
+                self.smokes(art, at, 1.6, k, c, 1.6, 1.6);
+                return;
+            }
+            Power::Revolt => (art.spark, [255, 140, 90], 1.0),
+            Power::Embolden => (art.spark, [255, 116, 84], 1.0),
+            Power::Friendship => (art.heart, [255; 3], 0.8),
+            Power::Soothe => (art.star, [150, 206, 255], 0.5),
+            Power::Peace => (art.star, [255; 3], 0.6),
+            _ => (art.star, [255, 214, 90], 0.6),
+        };
+        let k = n(self, if sprite == art.heart { 9.0 } else { 24.0 });
+        self.lifts(sprite, at, 1.4, k, color, size);
+    }
+
+    /// ควันโรงงาน โรค คำสาป เกราะ และไฟในเมืองที่มองเห็น
     pub fn ambient(&mut self, w: &World, cam: &Camera, dt: f32, art: &Art) {
         let (x0, y0) = cam.to_world(0.0, 0.0);
         let (x1, y1) = cam.to_world(cam.width, cam.height);
@@ -429,8 +681,7 @@ impl Fx {
             }
             let age = w.nations[c.nation as usize].age;
             if c.plague > 0.1 && self.rng.chance(dt * 5.0 * c.plague) {
-                let (dx, dy) = self.inside(1.6);
-                self.smoke(art, x + dx, y + dy, [128, 166, 70], 1.3, 2.2);
+                self.smokes(art, (x, y), 1.6, 1, [128, 166, 70], 1.3, 2.2);
             }
             if c.walls < 0.75 && self.rng.chance(dt * 7.0 * (1.0 - c.walls)) {
                 let (dx, dy) = self.inside(1.6);
@@ -439,15 +690,40 @@ impl Fx {
             if cam.zoom > 15.0 {
                 let rate = if age == 6 { 2.6 } else { 0.5 };
                 if self.rng.chance(dt * rate) {
-                    let (dx, dy) = self.inside(1.5);
                     let soot = if age == 6 { [92, 88, 92] } else { [206, 204, 204] };
-                    self.smoke(art, x + dx, y + dy - 0.3, soot, if age == 6 { 0.8 } else { 0.4 }, 2.6);
+                    self.smokes(art, (x, y - 0.3), 1.5, 1, soot, if age == 6 { 0.8 } else { 0.4 }, 2.6);
                 }
+            }
+        }
+        for s in &w.spells {
+            let Some(c) = w.city(s.city) else { continue };
+            let at = (c.x as f32 + 0.5, c.y as f32 + 0.5);
+            match s.charm {
+                Charm::Ward => {
+                    let k = self.count(dt * 5.0);
+                    self.lifts(art.star, at, 1.9, k, [206, 228, 255], 0.45);
+                }
+                Charm::Curse => {
+                    let k = self.count(dt * 4.0);
+                    self.smokes(art, at, 1.6, k, [92, 48, 132], 1.2, 1.8);
+                }
+            }
+        }
+        // มังกรที่อยู่เหนือเมืองพ่นไฟต่อเนื่อง
+        for b in w.beasts.iter().filter(|b| b.last.is_some()) {
+            let home = b
+                .last
+                .and_then(|id| w.city(id))
+                .is_some_and(|c| (c.x as f32 + 0.5 - b.x).hypot(c.y as f32 + 0.5 - b.y) < 0.1);
+            for _ in 0..if home { self.count(dt * 22.0) } else { 0 } {
+                let (dx, dy) = self.inside(1.8);
+                self.fire(art, b.x + dx, b.y + dy);
             }
         }
     }
 
-    pub fn draw(&self, art: &Art, over: &mut Vec<Quad>, bright: &mut Vec<Quad>) {
+    pub fn draw(&self, art: &Art, cam: &Camera, over: &mut Vec<Quad>, bright: &mut Vec<Quad>) {
+        self.draw_eclipse(art, cam, over, bright);
         for m in self.motes.iter().filter(|m| m.age >= 0.0) {
             let f = m.age / m.life;
             let fade = (f * 8.0).min(1.0) * (1.0 - f).min(0.4) / 0.4;
@@ -475,9 +751,28 @@ impl Fx {
             let z = rocket_height(l.age);
             over.push(Quad::new(art.rocket, l.x, l.y).lift(z).scale(1.1).tint(l.color));
             if l.age > 0.6 {
-                bright
-                    .push(Quad::new(art.glow, l.x, l.y).lift(z).centered().sway(1.0).scale(0.9).tint([255, 190, 110]));
+                let q = Quad::new(art.glow, l.x, l.y).lift(z).centered().sway(1.0);
+                bright.push(q.scale(0.9).tint([255, 190, 110]));
             }
+        }
+    }
+
+    /// ฟ้ามืดทั้งจอ มีดวงตะวันที่ถูกบังลอยอยู่ด้านบน
+    fn draw_eclipse(&self, art: &Art, cam: &Camera, over: &mut Vec<Quad>, bright: &mut Vec<Quad>) {
+        let Some(s) = self.shows.iter().find(|s| s.power == Power::Eclipse) else { return };
+        let f = ((s.age * 1.2).min(1.0) * ((ECLIPSE - s.age) * 0.8).min(1.0)).max(0.0);
+        let (wide, tall) = (cam.width / cam.zoom, cam.height / cam.zoom);
+        // ภาพวงกลมกลางทึบ ขยายจนส่วนกลางคลุมทั้งจอ
+        let shade = Quad::new(art.puff, cam.x, cam.y).centered().scale(12.0 * wide.max(tall)).sway(1.0);
+        over.push(shade.tint([8, 6, 22]).alpha(0.72 * f));
+        let (sx, sy) = (cam.x, cam.y - tall * 0.24);
+        let size = wide.min(tall) * 0.1;
+        over.push(Quad::new(art.puff, sx, sy).centered().scale(size).sway(1.0).tint([4, 3, 10]).alpha(f));
+        for k in 0..40 {
+            let a = k as f32 / 40.0 * TAU;
+            let flare = 1.0 + 0.25 * (s.age * 3.0 + a * 5.0).sin();
+            let q = Quad::new(art.glow, sx + a.cos() * size * 0.5, sy + a.sin() * size * 0.5).centered().sway(1.0);
+            bright.push(q.scale(size * 0.13 * flare).tint([255, 196, 110]).alpha(f * 0.6));
         }
     }
 }

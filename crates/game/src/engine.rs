@@ -4,12 +4,13 @@ use crate::fx::{Fx, METEOR_FALL};
 use crate::gl::{self, Batch, Gl, Quad};
 use crate::labels::{Label, Labels, Style};
 use crate::scene::Scene;
+use crate::sound::{self, Cue};
 use crate::store;
 use crate::terrain::Terrain;
 use glow::HasContext;
 use gw_view::{Camera, Pace};
 use gw_world::map::{H, W};
-use gw_world::{CastError, EventKind, Power, World};
+use gw_world::{CastError, City, EventKind, Power, World};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
@@ -19,6 +20,8 @@ use web_sys::HtmlCanvasElement;
 pub const SPEEDS: [f32; 5] = [0.0, 1.0, 3.0, 10.0, 30.0];
 /// เวลาคำนวณโลกมากสุดต่อเฟรม หน่วยมิลลิวินาที
 const BUDGET: f64 = 8.0;
+/// วินาทีระหว่างการปั้นแต่ละครั้งเมื่อกดค้าง
+const PAINT_GAP: f32 = 0.16;
 type Tick = Closure<dyn FnMut(f64)>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -40,6 +43,8 @@ pub struct Game {
     /// ความเร็วก่อนกดหยุด
     resume: usize,
     pub power: Option<Power>,
+    /// หมวดพลังที่เปิดอยู่ใน Power::GROUPS
+    pub group: usize,
     pub pick: Option<Pick>,
     /// ช่องบันทึก หรือ None ถ้าเป็นโลกฉากหลังของเมนู
     pub slot: Option<usize>,
@@ -55,10 +60,14 @@ pub struct Game {
     painting: Option<f32>,
     falling: Vec<Falling>,
     seen_event: u32,
+    /// เมืองที่มังกรแต่ละตัวเพิ่งเผา ใช้รู้ว่าเมื่อใดควรคำราม
+    burnt: Vec<Option<u32>>,
     glide: Option<(f32, f32, f32)>,
     town_clock: f32,
     save_clock: f32,
     pace: Pace,
+    /// การ์ดจอถูกยึดคืน หยุดทุกอย่างจนกว่าจะได้กลับมา
+    lost: bool,
     canvas: HtmlCanvasElement,
     gl: Gl,
     terrain: Terrain,
@@ -75,6 +84,40 @@ pub struct Game {
     over: Batch,
     bright: Batch,
     scratch: [Vec<Quad>; 3],
+}
+
+fn place(c: &City) -> (f32, f32) {
+    (c.x as f32 + 0.5, c.y as f32 + 0.5)
+}
+
+/// สภาพก่อนใช้พลัง เก็บเฉพาะที่ต้องใช้แสดงผล
+struct Before {
+    /// เมืองที่พลังลง สำหรับพลังที่ลงกับเมืองเดียว
+    city: Option<(u32, (f32, f32))>,
+    /// เมืองอื่นในอาณาจักรเดียวกันที่ได้รับผลด้วย
+    realm: Vec<(f32, f32)>,
+    flow: Vec<u8>,
+    wood: Vec<u8>,
+}
+
+impl Before {
+    fn look(w: &World, p: Power, x: f32, y: f32) -> Before {
+        use Power::*;
+        let whole = matches!(p, Sage | Soothe | Embolden | Friendship | Peace | Provoke | Darkness | Prophet);
+        let one = whole || matches!(p, Inspire | Revolt | Plague | Ward | Curse);
+        let near = |c: &City| (c.x as f32 + 0.5 - x).hypot(c.y as f32 + 0.5 - y);
+        let city = w.cities.iter().filter(|c| one && near(c) <= p.radius());
+        let city = city.min_by(|a, b| near(a).total_cmp(&near(b)));
+        let realm = city
+            .filter(|_| whole)
+            .map_or(vec![], |c| w.cities_of(c.nation).filter(|o| o.id != c.id).map(place).collect());
+        Before {
+            city: city.map(|c| (c.id, place(c))),
+            realm,
+            flow: if p == River { w.map.flow.clone() } else { vec![] },
+            wood: if p == Fire { w.map.wood.clone() } else { vec![] },
+        }
+    }
 }
 
 thread_local! {
@@ -96,7 +139,8 @@ fn pixel_ratio() -> f32 {
 
 /// เริ่มเกมบน canvas แล้ววาดทุกเฟรมจนปิดหน้า `each` ถูกเรียกหลังวาดเพื่ออัปเดตหน้าจอ
 pub fn start(canvas: HtmlCanvasElement, each: impl Fn(&mut Game) + 'static) -> Result<(), String> {
-    let game = Game::new(canvas)?;
+    let game = Game::new(canvas.clone())?;
+    survive_context_loss(&canvas);
     GAME.with(|g| *g.borrow_mut() = Some(game));
     let next: Rc<RefCell<Option<Tick>>> = Rc::new(RefCell::new(None));
     let again = next.clone();
@@ -118,6 +162,30 @@ pub fn start(canvas: HtmlCanvasElement, each: impl Fn(&mut Game) + 'static) -> R
         request(f);
     }
     Ok(())
+}
+
+/// มือถือยึดการ์ดจอคืนได้เมื่อสลับแอป บันทึกโลกไว้ แล้วเปิดหน้าใหม่กลับเข้าโลกเดิมเมื่อได้คืน
+fn survive_context_loss(canvas: &HtmlCanvasElement) {
+    let lost = Closure::<dyn FnMut(web_sys::Event)>::new(|e: web_sys::Event| {
+        e.prevent_default();
+        with(|g| {
+            g.save();
+            g.lost = true;
+        });
+    });
+    let back = Closure::<dyn FnMut()>::new(|| {
+        if let Some(Some(slot)) = with(|g| g.slot) {
+            store::set_resume(slot);
+        }
+        if let Some(w) = web_sys::window() {
+            let _ = w.location().reload();
+        }
+    });
+    let _ = canvas.add_event_listener_with_callback("webglcontextlost", lost.as_ref().unchecked_ref());
+    let _ = canvas.add_event_listener_with_callback("webglcontextrestored", back.as_ref().unchecked_ref());
+    // อยู่ตลอดอายุของหน้า
+    lost.forget();
+    back.forget();
 }
 
 impl Game {
@@ -159,6 +227,7 @@ impl Game {
             speed: 2,
             resume: 1,
             power: None,
+            group: 0,
             pick: None,
             slot: None,
             borders: store::flag("borders", true),
@@ -172,10 +241,12 @@ impl Game {
             painting: None,
             falling: vec![],
             seen_event: 0,
+            burnt: vec![],
             glide: None,
             town_clock: 0.0,
             save_clock: 0.0,
             pace: Pace::default(),
+            lost: false,
             terrain: Terrain::new(&gl)?,
             program,
             uniforms,
@@ -210,6 +281,7 @@ impl Game {
         self.scene.forget();
         self.labels.forget();
         self.seen_event = self.world.tally.iter().sum();
+        self.burnt = self.world.beasts.iter().map(|b| b.last).collect();
         let home = self.world.cities.iter().max_by(|a, b| a.pop.total_cmp(&b.pop)).map(|c| (c.x, c.y));
         if let Some((x, y)) = home {
             self.cam.look_at(x as f32 + 0.5, y as f32 + 0.5, 30.0 * self.ratio());
@@ -238,6 +310,9 @@ impl Game {
     }
 
     fn frame(&mut self, t: f64) {
+        if self.lost {
+            return;
+        }
         let real = ((t - self.last) / 1000.0).max(0.0) as f32;
         self.last = t;
         // กลับมาจากแท็บอื่น ไม่ต้องชดเชยเวลาที่หายไป
@@ -278,6 +353,7 @@ impl Game {
             if self.falling[k].left <= 0.0 {
                 let f = self.falling.remove(k);
                 self.fx.impact(&self.scene.art, f.x, f.y);
+                sound::cue(Cue::Impact);
                 self.strike(Power::Meteor, f.x, f.y);
             }
         }
@@ -285,7 +361,7 @@ impl Game {
             self.painting = Some(left - dt);
             if left <= 0.0 {
                 self.click(x, y);
-                self.painting = Some(0.16);
+                self.painting = Some(PAINT_GAP);
             }
         }
         self.owed += dt * SPEEDS[self.speed];
@@ -306,14 +382,33 @@ impl Game {
                 .iter()
                 .rev()
                 .take_while(|e| e.serial > self.seen_event)
-                .filter(|e| e.kind == EventKind::Star)
-                .map(|e| (e.x, e.y, e.nations[0]))
+                .map(|e| (e.kind, e.weight, e.x as f32 + 0.5, e.y as f32 + 0.5, e.nations[0]))
                 .collect();
-            for (x, y, n) in fresh {
-                let color = n.and_then(|n| self.world.nation(n)).map_or([255; 3], |n| n.color);
-                self.fx.launch(x as f32 + 0.5, y as f32 + 0.5, color);
+            let playing = self.slot.is_some();
+            for (kind, weight, x, y, n) in fresh {
+                match kind {
+                    EventKind::Star => {
+                        let color = n.and_then(|n| self.world.nation(n)).map_or([255; 3], |n| n.color);
+                        self.fx.launch(x, y, color);
+                        if playing {
+                            sound::cue(Cue::Star);
+                        }
+                    }
+                    EventKind::Age if playing && weight == 3 => sound::cue(Cue::Age),
+                    // เดินเวลาเร็วแล้วสงครามเกิดถี่ จะกลายเป็นเสียงรบกวน
+                    EventKind::War if playing && self.speed <= 2 && self.in_view(x, y) => sound::cue(Cue::War),
+                    _ => {}
+                }
             }
             self.seen_event = total;
+        }
+        let burnt: Vec<_> = self.world.beasts.iter().map(|b| b.last).collect();
+        if burnt != self.burnt {
+            let loud = self.world.beasts.iter().any(|b| !self.burnt.contains(&b.last) && self.in_view(b.x, b.y));
+            if loud && self.slot.is_some() && self.speed <= 3 {
+                sound::cue(Cue::Roar);
+            }
+            self.burnt = burnt;
         }
     }
 
@@ -366,13 +461,39 @@ impl Game {
         self.pointer = at;
     }
 
-    /// พลังปั้นแผ่นดินกดค้างแล้วลากได้
-    pub fn molds(&self) -> bool {
-        matches!(self.power, Some(Power::Raise | Power::Lower))
+    fn in_view(&self, x: f32, y: f32) -> bool {
+        let (sx, sy) = self.cam.to_screen(x, y);
+        (0.0..self.cam.width).contains(&sx) && (0.0..self.cam.height).contains(&sy)
     }
 
+    /// เลือกพลังลำดับที่ `k` ของหมวดที่เปิดอยู่ เลือกซ้ำคือเลิกใช้
+    pub fn choose(&mut self, k: usize) {
+        let p = Power::GROUPS[self.group].1[k];
+        self.power = if self.power == Some(p) { None } else { Some(p) };
+        sound::cue(if self.power.is_some() { Cue::Select } else { Cue::Click });
+    }
+
+    pub fn open_group(&mut self, k: usize) {
+        self.group = k;
+        sound::cue(Cue::Tab);
+    }
+
+    pub fn turn_group(&mut self, by: isize) {
+        let n = Power::GROUPS.len() as isize;
+        self.open_group((self.group as isize + by).rem_euclid(n) as usize);
+    }
+
+    /// พลังบางอย่างกดค้างแล้วลากได้
+    pub fn molds(&self) -> bool {
+        self.power.is_some_and(Power::paints)
+    }
+
+    /// ลงมือทันทีที่กด คลิกสั้นกว่าหนึ่งเฟรมจึงไม่หลุด
     pub fn paint(&mut self, on: bool) {
-        self.painting = on.then_some(0.0);
+        self.painting = on.then_some(PAINT_GAP);
+        if let (true, Some((x, y))) = (on, self.pointer) {
+            self.click(x, y);
+        }
     }
 
     fn world_at(&self, x: f32, y: f32) -> (f32, f32) {
@@ -385,21 +506,80 @@ impl Game {
         let (x, y) = self.world_at(sx, sy);
         let Some(power) = self.power else {
             self.pick = self.find(x, y);
+            if self.pick.is_some() {
+                sound::cue(Cue::Pick);
+            }
             return;
         };
         if self.world.devotion < power.cost() {
             self.notice = Some(format!("ศรัทธาไม่พอ {}ใช้ {:.0}", power.name(), power.cost()));
+            sound::cue(Cue::Deny);
             return;
         }
         if power == Power::Meteor {
             if (0.0..W as f32).contains(&x) && (0.0..H as f32).contains(&y) && self.falling.is_empty() {
                 self.fx.cast(power, x, y);
+                sound::power(power);
                 self.falling.push(Falling { x, y, left: METEOR_FALL });
             }
             return;
         }
+        let before = Before::look(&self.world, power, x, y);
         if self.strike(power, x, y) {
-            self.fx.cast(power, x, y);
+            sound::power(power);
+            self.show(power, before, x, y);
+        }
+    }
+
+    /// แสดงผลของพลังตรงจุดที่มีผลจริง ไม่ใช่แค่ใต้เมาส์
+    fn show(&mut self, power: Power, before: Before, x: f32, y: f32) {
+        use Power::*;
+        let w = &self.world;
+        let art = &self.scene.art;
+        let far = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1);
+        let (x, y) = before.city.map_or((x, y), |c| c.1);
+        self.fx.cast(power, x, y);
+        for p in &before.realm {
+            self.fx.echo(power, p.0, p.1, 0.15 + far(*p, (x, y)) * 0.03);
+        }
+        match power {
+            River | Fire => {
+                let spot = |i: usize| ((i % W) as f32 + 0.5, (i / W) as f32 + 0.5);
+                for i in 0..W * H {
+                    let changed = match power {
+                        River => w.map.flow[i] != before.flow[i],
+                        _ => w.map.wood[i] < before.wood[i],
+                    };
+                    if changed {
+                        let p = spot(i);
+                        self.fx.echo(power, p.0, p.1, far(p, (x, y)) * if power == River { 0.05 } else { 0.14 });
+                    }
+                }
+            }
+            Tsunami => {
+                for (i, _) in w.map.disc(x, y, power.radius()) {
+                    if w.map.is_land(i) {
+                        continue;
+                    }
+                    let (cx, cy) = ((i % W) as f32 + 0.5, (i / W) as f32 + 0.5);
+                    let (mut dx, mut dy) = (0.0, 0.0);
+                    for (j, _) in w.map.disc(cx, cy, 2.6).filter(|j| w.map.is_land(j.0)) {
+                        (dx, dy) = (dx + (j % W) as f32 + 0.5 - cx, dy + (j / W) as f32 + 0.5 - cy);
+                    }
+                    let d = dx.hypot(dy);
+                    if d > 0.1 {
+                        self.fx.wave(art, cx, cy, (dx / d, dy / d));
+                    }
+                }
+            }
+            Judgement => {
+                for c in &w.cities {
+                    let p = place(c);
+                    let mercy = if c.grace > 0.0 { Bless } else { Judgement };
+                    self.fx.echo(mercy, p.0, p.1, 0.2 + far(p, (self.cam.x, self.cam.y)) * 0.02);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -410,9 +590,10 @@ impl Game {
                 true
             }
             Err(e) => {
+                sound::cue(Cue::Deny);
                 self.notice = match e {
                     CastError::NotEnoughFaith => Some(format!("ศรัทธาไม่พอ {}ใช้ {:.0}", power.name(), power.cost())),
-                    CastError::NoTarget => Some(format!("{}ต้องใช้ใกล้เมือง", power.name())),
+                    CastError::NoTarget => Some(format!("ใช้{}ไม่ได้ {}", power.name(), power.miss())),
                     CastError::OutOfMap => None,
                 };
                 false
@@ -455,7 +636,7 @@ impl Game {
         bright.clear();
         let part = self.owed.clamp(0.0, 1.0);
         self.scene.people(&self.world, &self.cam, self.time, part, movers, over);
-        self.fx.draw(&self.scene.art, over, bright);
+        self.fx.draw(&self.scene.art, &self.cam, over, bright);
         self.movers.upload(&self.gl, movers);
         self.over.upload(&self.gl, over);
         self.bright.upload(&self.gl, bright);
@@ -467,7 +648,7 @@ impl Game {
             cam.y += (self.time * 57.0).cos() * a;
         }
         let brush = match (self.power, self.pointer) {
-            (Some(p), Some((sx, sy))) => {
+            (Some(p), Some((sx, sy))) if !p.worldwide() => {
                 let (x, y) = self.world_at(sx, sy);
                 [x, y, p.radius(), if self.world.devotion >= p.cost() { 1.0 } else { 2.0 }]
             }

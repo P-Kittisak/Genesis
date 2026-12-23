@@ -2,7 +2,7 @@
 
 use crate::engine::{Game, Pick, SPEEDS};
 use gw_world::tech::{self, AGES, DISCOVERIES, PER_AGE};
-use gw_world::{Creed, Event, Power, Stance, World, people};
+use gw_world::{Charm, Creed, Event, Power, Stance, World, people};
 
 #[derive(Clone, PartialEq, Default)]
 pub struct Hud {
@@ -13,6 +13,8 @@ pub struct Hud {
     pub cap: i32,
     pub speed: usize,
     pub power: Option<Power>,
+    /// หมวดพลังที่เปิดอยู่
+    pub group: usize,
     pub fps: i32,
     pub drawn: usize,
 }
@@ -27,6 +29,7 @@ pub fn hud(g: &Game, debug: bool) -> Hud {
         cap: g.world.devotion_cap() as i32,
         speed: g.speed,
         power: g.power,
+        group: g.group,
         fps: if debug { g.fps.round() as i32 } else { 0 },
         drawn: if debug { g.drawn } else { 0 },
     }
@@ -155,6 +158,15 @@ fn city(w: &World, id: u32) -> Option<CityCard> {
     }
     if c.grace > 0.0 {
         troubles.push("ได้รับพร");
+    }
+    if w.charmed(id, Charm::Ward) {
+        troubles.push("มีเกราะสวรรค์");
+    }
+    if w.charmed(id, Charm::Curse) {
+        troubles.push("ถูกสาป");
+    }
+    if w.beasts.iter().any(|b| (b.x - c.x as f32).hypot(b.y - c.y as f32) < 9.0) {
+        troubles.push("มังกรอยู่ใกล้");
     }
     Some(CityCard {
         id,

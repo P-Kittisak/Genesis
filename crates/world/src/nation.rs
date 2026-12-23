@@ -176,17 +176,18 @@ impl World {
         } else if n.stability < 0.48 {
             let p = (0.48 - n.stability) * 0.14 * (n.cities as f32 / 5.0).min(2.0);
             if self.rng.chance(p * room) {
-                self.secede(id);
+                self.secede(id, None);
             }
         }
     }
 
     /// เมืองที่ไกลเมืองหลวงที่สุดพาเพื่อนบ้านแยกออกไป
-    fn secede(&mut self, id: u32) {
+    pub(crate) fn secede(&mut self, id: u32, chosen: Option<u32>) {
         let Some(capital) = self.city(self.nations[id as usize].capital).cloned() else { return };
         let ours: Vec<City> = self.cities_of(id).filter(|c| c.id != capital.id).cloned().collect();
         let score = |c: &City| c.distance(&capital) + 25.0 * (c.fear + c.hunger()) - 12.0 * c.love;
-        let Some(leader) = ours.iter().max_by(|a, b| score(a).total_cmp(&score(b))) else { return };
+        let restless = ours.iter().max_by(|a, b| score(a).total_cmp(&score(b)));
+        let Some(leader) = chosen.map_or(restless, |id| ours.iter().find(|c| c.id == id)) else { return };
         let limit = (ours.len() / 2).max(1);
         let mut rebels: Vec<&City> = ours.iter().filter(|c| c.distance(leader) < c.distance(&capital)).collect();
         rebels.sort_by(|a, b| a.distance(leader).total_cmp(&b.distance(leader)));

@@ -163,6 +163,7 @@ fn answered_prayers_are_loved_more() {
 
 #[test]
 fn powers_cost_devotion() {
+    let mut idle = vec![];
     for p in Power::ALL {
         let mut w = world();
         let (x, y) = at(&w, biggest(&w));
@@ -170,10 +171,22 @@ fn powers_cost_devotion() {
         let before = w.to_bytes();
         assert_eq!(w.cast(p, x, y), Err(CastError::NotEnoughFaith), "{p:?}");
         assert!(before == w.to_bytes(), "{p:?} เปลี่ยนโลกทั้งที่ใช้ไม่ได้");
+        // แต่ละพลังมีที่ที่ใช้ได้ต่างกัน ลองกลางเมืองก่อนแล้วไล่ทั่วแผนที่
         w.devotion = p.cost() + 5.0;
-        w.cast(p, x, y).unwrap();
-        assert!((w.devotion - 5.0).abs() < 0.01, "{p:?}");
+        let grid = (0..H).step_by(2).flat_map(|y| (0..W).step_by(2).map(move |x| (x as f32 + 0.5, y as f32 + 0.5)));
+        let mut spots = std::iter::once((x, y)).chain(grid);
+        let done = spots.any(|(x, y)| {
+            let ok = w.cast(p, x, y).is_ok();
+            let left = if ok { 5.0 } else { p.cost() + 5.0 };
+            assert!((w.devotion - left).abs() < 0.01, "{p:?} เหลือศรัทธา {}", w.devotion);
+            ok
+        });
+        if !done {
+            idle.push(p);
+        }
     }
+    // โลกนี้อาจไม่มีสงครามให้ยุติหรือเพื่อนให้ผูกมิตร นอกนั้นต้องใช้ได้
+    assert!(idle.iter().all(|p| matches!(p, Power::Peace | Power::Friendship | Power::Provoke)), "{idle:?}");
 }
 
 #[test]
