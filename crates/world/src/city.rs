@@ -81,7 +81,8 @@ impl World {
             .sum();
         let farming: f32 = (0..DISCOVERIES.len()).filter(|&d| n.knows(d)).map(|d| DISCOVERIES[d].food).product();
         let order = 0.65 + 0.4 * n.stability;
-        (food * PEOPLE_PER_FOOD * farming * order * (1.0 + 0.3 * c.trade + 0.3 * c.grace)).max(1.0)
+        let season = self.season_food(n.age);
+        (food * PEOPLE_PER_FOOD * farming * order * season * (1.0 + 0.3 * c.trade + 0.3 * c.grace)).max(1.0)
     }
 
     pub(crate) fn live_cities(&mut self) {
@@ -89,6 +90,10 @@ impl World {
         let mut besieged: Vec<u32> = self.units.iter().filter(|u| u.siege).filter_map(|u| u.target).collect();
         for b in &self.beasts {
             let near = |c: &&City| (c.x as f32 + 0.5 - b.x).hypot(c.y as f32 + 0.5 - b.y) < 6.0;
+            besieged.extend(self.cities.iter().filter(near).map(|c| c.id));
+        }
+        for f in &self.life.foes {
+            let near = |c: &&City| (c.x as f32 + 0.5 - f.x).hypot(c.y as f32 + 0.5 - f.y) < 4.5;
             besieged.extend(self.cities.iter().filter(near).map(|c| c.id));
         }
         let cursed: Vec<u32> = self.spells.iter().filter(|s| s.charm == Charm::Curse).map(|s| s.city).collect();

@@ -1,5 +1,6 @@
 //! แผนที่: ความสูง ภูมิอากาศ แม่น้ำ ทรัพยากร และสภาพดินที่เปลี่ยนไปตามเหตุการณ์
 
+use crate::life::Planet;
 use crate::rng::{Rng, fbm, hash2, noise};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
@@ -136,10 +137,20 @@ pub struct Map {
     pub version: u32,
     /// เพิ่มเฉพาะเมื่อบก ทะเล หรือความสูงเปลี่ยน ไม่ได้บันทึกลงไฟล์
     pub shape: u32,
+    pub planet: Planet,
+    /// โลกร้อนที่คิดลงภูมิอากาศแล้ว 0..1
+    pub heat: f32,
 }
 
 impl Map {
     pub fn generate(seed: u64) -> Map {
+        Map::on(seed, Planet::Green)
+    }
+
+    pub fn on(seed: u64, planet: Planet) -> Map {
+        let islands = planet == Planet::Ocean;
+        // ดาวสมุทรเป็นเกาะเล็กๆ กระจายทั่ว
+        let grain = if islands { 26.0 } else { 62.0 };
         let n = W * H;
         let mut rng = Rng::new(seed);
         let s = rng.bits();
@@ -149,20 +160,21 @@ impl Map {
                 let (fx, fy) = (x as f32, y as f32);
                 let wx = (fbm(s ^ 11, fx / 40.0, fy / 40.0, 3) - 0.5) * 46.0;
                 let wy = (fbm(s ^ 12, fx / 40.0, fy / 40.0, 3) - 0.5) * 46.0;
-                let land = fbm(s ^ 13, (fx + wx) / 62.0, (fy + wy) / 62.0, 5);
+                let land = fbm(s ^ 13, (fx + wx) / grain, (fy + wy) / grain, 5);
                 // ขอบโลกเป็นทะเลเสมอ แต่แนวชายฝั่งคดเคี้ยวไม่ขนานกับขอบแผนที่
                 let (cx, cy) = (fx + wx * 1.5, fy + wy * 1.2);
                 let ex = (cx.min(W as f32 - 1.0 - cx) / 52.0).clamp(0.0, 1.0);
                 let ey = (cy.min(H as f32 - 1.0 - cy) / 38.0).clamp(0.0, 1.0);
                 let rim = (fx.min(W as f32 - 1.0 - fx).min(fy).min(H as f32 - 1.0 - fy) / 9.0).min(1.0);
-                let edge = ex * (2.0 - ex) * ey * (2.0 - ey) * rim;
+                let bowl = ex * (2.0 - ex) * ey * (2.0 - ey);
+                let edge = if islands { bowl.sqrt().sqrt() } else { bowl } * rim;
                 raw[y * W + x] = land * (0.35 + 0.65 * edge) - (1.0 - edge) * 0.25;
             }
         }
         // เลือกระดับน้ำจากสัดส่วนบกที่ต้องการ ทุกโลกจึงอยู่ได้
         let mut sorted = raw.clone();
         sorted.sort_by(f32::total_cmp);
-        let land_share = rng.between(0.36, 0.48);
+        let land_share = rng.between(0.36, 0.48) * if islands { 0.5 } else { 1.0 };
         let level = sorted[((1.0 - land_share) * n as f32) as usize];
         let (low, high) = (sorted[0], sorted[n - 1]);
         let mut elev = vec![0.0f32; n];
@@ -200,6 +212,8 @@ impl Map {
             remade: BTreeSet::new(),
             version: 0,
             shape: 0,
+            planet,
+            heat: 0.0,
         };
         map.climate(s);
         map.rivers(s);
@@ -227,6 +241,15 @@ impl Map {
                 let sea = (-(near[i] as f32) / 11.0).exp();
                 let rain = fbm(s ^ 32, fx / 34.0, fy / 34.0, 4);
                 self.moist[i] = ((rain - 0.5) * 1.5 + 0.42 + sea * 0.2 - dry_belt).clamp(0.0, 1.0);
+                match self.planet {
+                    Planet::Ice => {
+                        // น้ำพุร้อนใต้น้ำแข็งทำให้มีที่อุ่นเป็นหย่อมๆ
+                        let spring = ((fbm(s ^ 33, fx / 17.0, fy / 17.0, 2) - 0.52) * 5.0).clamp(0.0, 1.0);
+                        self.temp[i] = (self.temp[i] * 0.42 + spring * 0.42).clamp(0.0, 1.0);
+                    }
+                    Planet::Lava => self.temp[i] = (self.temp[i] * 0.8 + 0.26).min(1.0),
+                    Planet::Green | Planet::Ocean => {}
+                }
             }
         }
     }
@@ -365,7 +388,13 @@ impl Map {
     }
 
     pub fn warmth(&self, i: usize) -> f32 {
-        (self.temp[i] + self.warm[i] as f32 / 100.0).clamp(0.0, 1.0)
+        (self.temp[i] + self.warm[i] as f32 / 100.0 + self.heat * 0.17).clamp(0.0, 1.0)
+    }
+    /// โลกร้อนขึ้นหรือเย็นลงทั้งใบ
+    pub(crate) fn set_heat(&mut self, heat: f32) {
+        self.heat = heat;
+        (0..W * H).for_each(|i| self.refresh(i));
+        self.version += 1;
     }
     pub fn dampness(&self, i: usize) -> f32 {
         (self.moist[i] + self.damp[i] as f32 / 100.0).clamp(0.0, 1.0)
@@ -492,6 +521,10 @@ impl Map {
     /// อาหารที่ช่องนี้ให้ ทุ่งหญ้าปกติเท่ากับ 1
     pub fn food(&self, i: usize) -> f32 {
         let mut f = self.biome[i].food();
+        if self.planet == Planet::Lava {
+            // ทะเลลาวาไม่มีปลา แต่เถ้าทำให้ดินอุดม
+            f *= if self.is_land(i) { 1.25 } else { 0.0 };
+        }
         if self.is_river(i) {
             f += 0.9;
         }

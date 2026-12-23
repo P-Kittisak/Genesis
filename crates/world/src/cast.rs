@@ -2,6 +2,7 @@
 
 use crate::chronicle::{Event, EventKind};
 use crate::city::MAX_CITIES;
+use crate::life::{FoeKind, SeasonKind};
 use crate::map::{FIELD, H, Res, SEA, TOWN, W};
 use crate::power::{CastError, Power};
 use crate::state::*;
@@ -41,6 +42,7 @@ impl World {
             }
         }
         self.devotion -= power.cost();
+        self.aftermath(power, x, y);
         for (n, share) in shares {
             self.nations[n as usize].seen[power as usize] += share;
         }
@@ -52,6 +54,33 @@ impl World {
             self.redraw_borders();
         }
         Ok(())
+    }
+
+    /// ผลต่อฤดูยาว โลกร้อน สัตว์ร้าย และคำสัญญา
+    fn aftermath(&mut self, power: Power, x: f32, y: f32) {
+        let casts = &mut self.life.ledger.casts;
+        casts.resize(Power::COUNT, 0);
+        casts[power as usize] += 1;
+        match power {
+            Power::Lightning => self.slay_foes(x, y, power.radius() + 1.2, None),
+            Power::Meteor | Power::Volcano | Power::Fire => self.slay_foes(x, y, power.radius(), None),
+            Power::Quake => self.slay_foes(x, y, power.radius(), Some(FoeKind::Vine)),
+            Power::Storm => self.slay_foes(x, y, power.radius(), Some(FoeKind::Saucer)),
+            _ => {}
+        }
+        match power {
+            Power::Forest => self.add_heat(-0.012),
+            Power::Chill => self.add_heat(-0.01),
+            Power::Volcano => self.add_heat(-0.1),
+            Power::Eclipse => self.add_heat(-0.2),
+            _ => {}
+        }
+        match power {
+            Power::Warmth => self.push_season(SeasonKind::Winter, 2),
+            Power::Chill => self.push_season(SeasonKind::Bloom, 2),
+            _ => {}
+        }
+        self.fulfil(power, x, y);
     }
 
     fn sky(&mut self, power: Power, x: f32, y: f32, hit: &Hits) -> Result<(), CastError> {
@@ -587,7 +616,7 @@ impl World {
         Ok(())
     }
 
-    fn enchant(&mut self, city: u32, charm: Charm, years: i32) {
+    pub(crate) fn enchant(&mut self, city: u32, charm: Charm, years: i32) {
         self.spells.retain(|s| s.city != city || s.charm != charm);
         self.spells.push(Spell { city, charm, until: self.year + years });
     }
@@ -607,7 +636,7 @@ impl World {
         self.tell(EventKind::Miracle, weight, (x as u16, y as u16), [Some(nation), None], text);
     }
 
-    fn inspire(&mut self, nation: u32) {
+    pub(crate) fn inspire(&mut self, nation: u32) {
         let n = &mut self.nations[nation as usize];
         let base = n.age as usize * PER_AGE;
         let open = (base..base + PER_AGE).find(|&d| !n.knows(d));
@@ -623,7 +652,7 @@ impl World {
     }
 
     /// เมืองพอใจ ถ้าตรงกับที่อธิษฐานไว้จะรักมากกว่าปกติ
-    fn please(&mut self, id: u32, love: f32, answers: Option<Prayer>) {
+    pub(crate) fn please(&mut self, id: u32, love: f32, answers: Option<Prayer>) {
         let Some(c) = self.city_mut(id) else { return };
         let answered = c.prayer.is_some() && c.prayer == answers;
         if answered {
@@ -634,7 +663,7 @@ impl World {
     }
 
     /// เห็นแล้วรักหรือกลัวขึ้นโดยไม่มีใครเจ็บ
-    fn awe(&mut self, id: u32, love: f32, fear: f32) {
+    pub(crate) fn awe(&mut self, id: u32, love: f32, fear: f32) {
         if let Some(c) = self.city_mut(id) {
             c.love = (c.love + love).min(1.0);
             c.fear = (c.fear + fear).min(1.0);

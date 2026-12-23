@@ -2,6 +2,7 @@
 
 use crate::chronicle::{Event, EventKind};
 use crate::faith::Faith;
+use crate::life::{self, Life, Planet, Signal};
 use crate::map::{H, Map, SEA, W};
 use crate::names;
 use crate::path::Sail;
@@ -330,6 +331,10 @@ pub struct World {
     pub census: Vec<(i32, f32)>,
     pub(crate) next_id: u32,
     pub(crate) borders_dirty: bool,
+    /// จดหมาย ฤดูยาว โลกร้อน สัตว์ร้าย และบัญชีของผู้เล่น
+    pub life: Life,
+    /// เรื่องที่รอหน้าจอมาหยิบไปแสดง ไม่ได้บันทึกลงไฟล์
+    pub signals: Vec<Signal>,
 }
 
 pub const PALETTE: [[u8; 3]; 20] = [
@@ -357,10 +362,14 @@ pub const PALETTE: [[u8; 3]; 20] = [
 
 impl World {
     pub fn new(seed: u64) -> World {
+        World::on(seed, Planet::Green)
+    }
+
+    pub fn on(seed: u64, planet: Planet) -> World {
         let mut world = World {
             seed,
             year: 0,
-            map: Map::generate(seed),
+            map: Map::on(seed, planet),
             rng: Rng::new(seed ^ 0x57A2),
             cities: Vec::new(),
             nations: Vec::new(),
@@ -377,11 +386,14 @@ impl World {
             census: Vec::new(),
             next_id: 0,
             borders_dirty: true,
+            life: Life { planet, ..Life::default() },
+            signals: Vec::new(),
         };
         let tribes = world.rng.range(4, 7) as usize;
         let mut apart = 70.0;
         while world.nations.len() < tribes {
-            if !world.new_tribe(apart, 5.0) {
+            // ดาวที่อยู่ยากต้องยอมรับที่ดินที่แย่ลงเรื่อยๆ
+            if !world.new_tribe(apart, if apart > 9.0 { 5.0 } else { apart * 0.5 }) {
                 apart *= 0.85;
             }
         }
@@ -400,6 +412,7 @@ impl World {
         self.live_relations();
         self.move_units();
         self.live_beasts();
+        self.live_life();
         self.live_faiths();
         if self.year % 5 == 0 || (self.borders_dirty && self.year % 2 == 0) {
             self.redraw_borders();
@@ -519,7 +532,7 @@ impl World {
             born: self.year,
             capital: 0,
             age: 0,
-            known: 0,
+            known: life::born_knowing(self.life.planet),
             focus: None,
             progress: 0.0,
             stability: 0.75,
@@ -576,6 +589,7 @@ impl World {
         for &o in self.map.owner.iter().filter(|o| **o != 0) {
             ensure(self.nations[o as usize - 1].fall.is_none(), "ดินแดนของอาณาจักรที่ล่มแล้ว".into())?;
         }
-        ensure(self.devotion.is_finite() && self.devotion >= 0.0, "ศรัทธาผิดปกติ".into())
+        ensure(self.devotion.is_finite() && self.devotion >= 0.0, "ศรัทธาผิดปกติ".into())?;
+        self.check_life()
     }
 }

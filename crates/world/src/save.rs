@@ -2,6 +2,7 @@
 
 use crate::chronicle::{Event, EventKind};
 use crate::faith::Faith;
+use crate::life::Life;
 use crate::map::{H, Map, NO_FLOW, Res, W};
 use crate::rng::Rng;
 use crate::state::*;
@@ -10,9 +11,11 @@ use std::collections::BTreeMap;
 
 const MAGIC: [u8; 4] = *b"PTKN";
 /// เพิ่มเมื่อรูปแบบข้อมูลหรือตัวสร้างแผนที่เปลี่ยน ไฟล์เก่าจะเปิดไม่ได้แทนที่จะเพี้ยน
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 /// รุ่นก่อนมีพลัง 40 อย่าง เนื้อไฟล์เหมือนรุ่นปัจจุบันแต่ไม่มี [`Extra`] ต่อท้าย
 const BEFORE_EXTRA: u8 = 1;
+/// รุ่นก่อนมีจดหมายและดาวดวงอื่น ไม่มี [`Alive`] ต่อท้าย
+const BEFORE_LIFE: u8 = 2;
 const HEAD: usize = 13;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -62,6 +65,14 @@ struct Extra {
     beasts: Vec<Beast>,
 }
 
+/// สิ่งที่เพิ่มมาในรุ่น 3 ต่อท้าย [`Extra`]
+#[derive(Default, Serialize, Deserialize)]
+struct Alive {
+    life: Life,
+    /// โลกร้อนที่แผนที่คิดไปแล้ว ตามหลังค่าใน `life` เล็กน้อย
+    heat: f32,
+}
+
 /// พลัง 9 อย่างแรกอยู่ในตัวอาณาจักรตามรูปแบบเดิม ที่เหลืออยู่ใน [`Extra`]
 pub(crate) mod first_nine {
     use crate::power::Power;
@@ -97,6 +108,7 @@ impl World {
             spells: w.spells,
             beasts: w.beasts,
         };
+        let alive = Alive { life: w.life, heat: w.map.heat };
         let saved = Saved {
             seed: w.seed,
             year: w.year,
@@ -124,6 +136,7 @@ impl World {
         };
         let mut body = postcard::to_allocvec(&saved).expect("ข้อมูลในหน่วยความจำแปลงได้เสมอ");
         body.extend(postcard::to_allocvec(&extra).expect("ข้อมูลในหน่วยความจำแปลงได้เสมอ"));
+        body.extend(postcard::to_allocvec(&alive).expect("ข้อมูลในหน่วยความจำแปลงได้เสมอ"));
         let mut out = Vec::with_capacity(body.len() + HEAD);
         out.extend(MAGIC);
         out.push(VERSION);
@@ -136,7 +149,7 @@ impl World {
         if bytes.len() < HEAD || bytes[..4] != MAGIC {
             return Err(LoadError::NotASave);
         }
-        if ![VERSION, BEFORE_EXTRA].contains(&bytes[4]) {
+        if ![VERSION, BEFORE_LIFE, BEFORE_EXTRA].contains(&bytes[4]) {
             return Err(LoadError::OtherVersion);
         }
         let body = &bytes[HEAD..];
@@ -144,8 +157,12 @@ impl World {
             return Err(LoadError::Damaged);
         }
         let (mut s, rest): (Saved, &[u8]) = postcard::take_from_bytes(body).map_err(|_| LoadError::Damaged)?;
-        let extra: Extra = match bytes[4] {
-            BEFORE_EXTRA => Extra::default(),
+        let (extra, rest): (Extra, &[u8]) = match bytes[4] {
+            BEFORE_EXTRA => (Extra::default(), rest),
+            _ => postcard::take_from_bytes(rest).map_err(|_| LoadError::Damaged)?,
+        };
+        let alive: Alive = match bytes[4] {
+            BEFORE_EXTRA | BEFORE_LIFE => Alive { life: Life::joining(s.year), heat: 0.0 },
             _ => postcard::from_bytes(rest).map_err(|_| LoadError::Damaged)?,
         };
         let n = W * H;
@@ -153,9 +170,12 @@ impl World {
         if sizes.iter().any(|&len| len != n) {
             return Err(LoadError::Damaged);
         }
-        let mut map = Map::generate(s.seed);
+        let mut map = Map::on(s.seed, alive.life.planet);
         let changed: Vec<usize> = (0..n).filter(|&i| map.elev[i] != s.elev[i]).collect();
         map.elev = s.elev;
+        if alive.heat != 0.0 {
+            map.set_heat(alive.heat);
+        }
         for &(i, warm, damp) in &extra.climate {
             let i = i as usize;
             if i >= n {
@@ -207,8 +227,31 @@ impl World {
             census: s.census,
             next_id: s.next_id,
             borders_dirty: s.borders_dirty,
+            life: alive.life,
+            signals: Vec::new(),
         };
         world.check().map_err(|_| LoadError::Damaged)?;
         Ok(world)
+    }
+}
+
+/// ไฟล์จากรุ่นที่ปล่อยไปแล้วต้องเปิดได้ และเล่นต่อได้ตามปกติ
+#[test]
+fn saves_from_released_versions_still_open() {
+    let mut w = World::new(6);
+    (0..800).for_each(|_| w.step());
+    let new = w.to_bytes();
+    let size = |v: Vec<u8>| v.len();
+    let alive = size(postcard::to_allocvec(&Alive { life: w.life.clone(), heat: w.map.heat }).unwrap());
+    let (_, rest): (Saved, &[u8]) = postcard::take_from_bytes(&new[HEAD..]).unwrap();
+    for (version, cut) in [(BEFORE_LIFE, alive), (BEFORE_EXTRA, rest.len())] {
+        let body = &new[HEAD..new.len() - cut];
+        let old = [&MAGIC[..], &[version], &checksum(body).to_le_bytes(), body].concat();
+        let mut again = World::from_bytes(&old).unwrap();
+        assert_eq!((again.year, again.cities.len()), (w.year, w.cities.len()));
+        assert_eq!(again.life, Life::joining(w.year));
+        (0..200).for_each(|_| again.step());
+        again.check().unwrap();
+        assert!(!again.life.letters.is_empty() || again.life.ledger.ignored > 0);
     }
 }
