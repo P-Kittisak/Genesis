@@ -18,5 +18,7 @@ fn late_worlds_stay_small_and_fast() {
     println!("{size} ไบต์ {ms:.3} ms/ปี เมือง {}", w.cities.len());
     assert!(size < 1_200_000, "{size}");
     // ที่ 30× ต้องเดิน 30 ปีต่อวินาที 2 ms ต่อปีคือ 6% ของเวลา เผื่อเครื่องที่กำลังทำงานอื่นอยู่
-    assert!(ms < 2.0, "{ms}");
+    // เครื่องของ GitHub ช้ากว่าและแบ่งกันใช้ ที่นั่นจับเฉพาะที่ช้าลงผิดปกติ
+    let most = if std::env::var_os("CI").is_some() { 6.0 } else { 2.0 };
+    assert!(ms < most, "{ms}");
 }
