@@ -121,6 +121,10 @@ pub struct Map {
     /// id อาณาจักรเจ้าของ + 1 หรือ 0 ถ้าไม่มี
     pub owner: Vec<u16>,
     pub land_use: Vec<u8>,
+    /// กลุ่มช่องที่เดินถึงกันได้ ทางบกอย่างเดียว และบกกับทะเลตื้น
+    pub regions: [Vec<u16>; 2],
+    /// ช่องที่เคยจมน้ำจนเสียแม่น้ำหรือแร่ไปถาวร
+    pub drained: Vec<u32>,
     /// เพิ่มเมื่อภูมิประเทศเปลี่ยน ให้ตัววาดรู้ว่าต้องส่งใหม่
     pub version: u32,
 }
@@ -129,7 +133,7 @@ impl Map {
     pub fn generate(seed: u64) -> Map {
         let n = W * H;
         let mut rng = Rng::new(seed);
-        let s = rng.next();
+        let s = rng.bits();
         let mut raw = vec![0.0f32; n];
         for y in 0..H {
             for x in 0..W {
@@ -177,6 +181,8 @@ impl Map {
             flow: vec![NO_FLOW; n],
             owner: vec![0; n],
             land_use: vec![0; n],
+            regions: [Vec::new(), Vec::new()],
+            drained: Vec::new(),
             version: 0,
         };
         map.climate(s);
@@ -186,6 +192,7 @@ impl Map {
             map.wood[i] = map.wild_wood(i);
         }
         map.resources(&mut rng);
+        map.find_regions();
         map
     }
 
@@ -205,6 +212,33 @@ impl Map {
                 let rain = fbm(s ^ 32, fx / 34.0, fy / 34.0, 4);
                 self.moist[i] = ((rain - 0.5) * 1.5 + 0.42 + sea * 0.2 - dry_belt).clamp(0.0, 1.0);
             }
+        }
+    }
+
+    /// ต้องเรียกใหม่ทุกครั้งที่บกหรือทะเลเปลี่ยน
+    pub fn find_regions(&mut self) {
+        for shallows in [false, true] {
+            let open = |i: usize| self.is_land(i) || (shallows && self.biome[i] == Biome::Shallows);
+            let mut region = vec![0u16; W * H];
+            let mut last = 0;
+            let mut queue = Vec::new();
+            for start in 0..W * H {
+                if region[start] != 0 || !open(start) {
+                    continue;
+                }
+                last += 1;
+                region[start] = last;
+                queue.push(start);
+                while let Some(i) = queue.pop() {
+                    for j in self.around(i) {
+                        if region[j] == 0 && open(j) {
+                            region[j] = last;
+                            queue.push(j);
+                        }
+                    }
+                }
+            }
+            self.regions[shallows as usize] = region;
         }
     }
 
@@ -306,8 +340,9 @@ impl Map {
         let (y0, y1) = (clamp((y - r).floor(), H), clamp((y + r).ceil() + 1.0, H));
         (y0..y1).flat_map(move |ty| {
             (x0..x1).filter_map(move |tx| {
-                let d = (tx as f32 + 0.5 - x).hypot(ty as f32 + 0.5 - y);
-                (d <= r).then_some((ty * W + tx, d))
+                let (dx, dy) = (tx as f32 + 0.5 - x, ty as f32 + 0.5 - y);
+                let d2 = dx * dx + dy * dy;
+                (d2 <= r * r).then(|| (ty * W + tx, d2.sqrt()))
             })
         })
     }
@@ -342,6 +377,9 @@ impl Map {
             Grass
         };
         if e <= SEA {
+            if self.flow[i] != NO_FLOW || self.res[i] != Res::None {
+                self.drained.push(i as u32);
+            }
             self.flow[i] = NO_FLOW;
             self.wood[i] = 0;
             self.land_use[i] = 0;

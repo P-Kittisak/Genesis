@@ -15,20 +15,20 @@ impl Rng {
     pub fn new(seed: u64) -> Self {
         Rng(mix(seed ^ 0x9E37_79B9_7F4A_7C15))
     }
-    pub fn next(&mut self) -> u64 {
+    pub fn bits(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         mix(self.0)
     }
     /// 0.0 ถึงน้อยกว่า 1.0
     pub fn f32(&mut self) -> f32 {
-        (self.next() >> 40) as f32 / (1u32 << 24) as f32
+        (self.bits() >> 40) as f32 / (1u32 << 24) as f32
     }
     pub fn between(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.f32()
     }
     /// จำนวนเต็มตั้งแต่ a ถึงน้อยกว่า b
     pub fn range(&mut self, a: i32, b: i32) -> i32 {
-        a + (self.next() % (b - a).max(1) as u64) as i32
+        a + (self.bits() % (b - a).max(1) as u64) as i32
     }
     pub fn chance(&mut self, p: f32) -> bool {
         self.f32() < p

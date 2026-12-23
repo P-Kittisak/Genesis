@@ -1,0 +1,204 @@
+use gw_world::map::{H, SEA, W};
+use gw_world::{CastError, Power, Prayer, World};
+
+/// โลกที่มีเมืองโตพอสมควร และศรัทธาพอใช้ได้ทุกพลัง
+fn world() -> World {
+    let mut w = World::new(3);
+    (0..200).for_each(|_| w.step());
+    w.devotion = 1000.0;
+    w
+}
+fn at(w: &World, id: u32) -> (f32, f32) {
+    let c = w.city(id).unwrap();
+    (c.x as f32 + 0.5, c.y as f32 + 0.5)
+}
+fn biggest(w: &World) -> u32 {
+    w.cities.iter().max_by(|a, b| a.pop.total_cmp(&b.pop)).unwrap().id
+}
+
+#[test]
+fn rain_enriches_soil_and_is_loved_but_too_much_floods() {
+    let mut w = world();
+    let id = biggest(&w);
+    let (x, y) = at(&w, id);
+    let tile = w.city(id).unwrap().tile();
+    w.map.disc(x, y, 9.0).for_each(|(i, _)| w.map.boost[i] = -50);
+    let love = w.city(id).unwrap().love;
+    w.cast(Power::Rain, x, y).unwrap();
+    assert!(w.map.boost[tile] > -20);
+    assert!(w.city(id).unwrap().love > love);
+    w.map.disc(x, y, 9.0).for_each(|(i, _)| w.map.boost[i] = 90);
+    let pop = w.city(id).unwrap().pop;
+    let fear = w.city(id).unwrap().fear;
+    w.cast(Power::Rain, x, y).unwrap();
+    assert!(w.city(id).unwrap().pop < pop, "ฝนซ้ำบนดินชุ่มต้องท่วม");
+    assert!(w.city(id).unwrap().fear > fear);
+}
+
+#[test]
+fn rain_ends_a_drought() {
+    let mut w = world();
+    let (x, y) = at(&w, biggest(&w));
+    w.start_drought(x, y, 8.0, 30);
+    w.cast(Power::Rain, x, y).unwrap();
+    assert!(w.droughts.is_empty());
+}
+
+#[test]
+fn bless_heals_and_grows() {
+    let mut w = world();
+    let id = biggest(&w);
+    let (x, y) = at(&w, id);
+    w.city_mut(id).unwrap().plague = 0.8;
+    let pop = w.city(id).unwrap().pop;
+    w.cast(Power::Bless, x, y).unwrap();
+    let c = w.city(id).unwrap();
+    assert_eq!(c.plague, 0.0);
+    assert!(c.pop > pop && c.grace > 0.0);
+}
+
+#[test]
+fn inspire_advances_discovery_and_needs_a_city() {
+    let mut w = world();
+    let id = biggest(&w);
+    let n = w.city(id).unwrap().nation as usize;
+    let before = (w.nations[n].known.count_ones(), w.nations[n].progress);
+    let (x, y) = at(&w, id);
+    w.cast(Power::Inspire, x, y).unwrap();
+    let after = (w.nations[n].known.count_ones(), w.nations[n].progress);
+    assert!(after > before);
+    let sea =
+        (0..W * H).find(|&i| w.map.disc((i % W) as f32, (i / W) as f32, 12.0).all(|t| !w.map.is_land(t.0))).unwrap();
+    let devotion = w.devotion;
+    assert_eq!(w.cast(Power::Inspire, (sea % W) as f32, (sea / W) as f32), Err(CastError::NoTarget));
+    assert_eq!(w.devotion, devotion);
+}
+
+#[test]
+fn land_rises_from_the_sea_and_sinks_back() {
+    let mut w = world();
+    let i = (0..W * H).find(|&i| !w.map.is_land(i) && w.map.elev[i] > SEA - 0.05).unwrap();
+    let (x, y) = ((i % W) as f32 + 0.5, (i / W) as f32 + 0.5);
+    let version = w.map.version;
+    w.cast(Power::Raise, x, y).unwrap();
+    assert!(w.map.is_land(i));
+    assert!(w.map.version > version);
+    (0..3).for_each(|_| w.cast(Power::Lower, x, y).unwrap());
+    assert!(!w.map.is_land(i));
+}
+
+#[test]
+fn lightning_breaks_armies_and_burns_forest() {
+    let mut w = world();
+    let id = biggest(&w);
+    let (x, y) = at(&w, id);
+    let n = w.city(id).unwrap().nation;
+    w.add_army(n, 500.0, x, y);
+    let i = w.city(id).unwrap().tile();
+    w.map.wood[i] = 200;
+    let (pop, fear) = (w.city(id).unwrap().pop, w.city(id).unwrap().fear);
+    w.cast(Power::Lightning, x, y).unwrap();
+    assert!(w.units.iter().map(|u| u.men).fold(0.0, f32::max) < 250.0);
+    assert_eq!(w.map.wood[i], 0);
+    assert!(w.city(id).unwrap().pop < pop && w.city(id).unwrap().fear > fear);
+}
+
+#[test]
+fn plague_infects_and_spreads() {
+    let mut w = world();
+    let (x, y) = at(&w, biggest(&w));
+    w.cast(Power::Plague, x, y).unwrap();
+    let mut sick = std::collections::BTreeSet::new();
+    for _ in 0..25 {
+        sick.extend(w.cities.iter().filter(|c| c.plague > 0.0).map(|c| c.id));
+        w.step();
+    }
+    assert!(sick.len() > 1, "{sick:?}");
+    assert_eq!(w.check(), Ok(()));
+}
+
+#[test]
+fn quake_and_meteor_hit_an_area() {
+    for (power, left) in [(Power::Quake, 0.85), (Power::Meteor, 0.4)] {
+        let mut w = world();
+        let id = biggest(&w);
+        let (x, y) = at(&w, id);
+        let (pop, ground) = (w.city(id).unwrap().pop, w.map.elev[w.city(id).unwrap().tile()]);
+        let tile = w.city(id).unwrap().tile();
+        w.cast(power, x, y).unwrap();
+        assert!(w.city(id).map_or(0.0, |c| c.pop) < pop * left, "{power:?}");
+        if power == Power::Meteor {
+            assert!(w.map.elev[tile] < ground && w.map.boost[tile] < -50);
+        }
+        assert_eq!(w.check(), Ok(()));
+    }
+}
+
+#[test]
+fn answered_prayers_are_loved_more() {
+    let gain = |prayer| {
+        let mut w = world();
+        let id = biggest(&w);
+        let (x, y) = at(&w, id);
+        let until = w.year + 20;
+        let c = w.city_mut(id).unwrap();
+        c.love = 0.2;
+        c.plague = 0.5;
+        c.prayer = prayer;
+        c.prayer_until = until;
+        w.cast(Power::Bless, x, y).unwrap();
+        assert!(w.city(id).unwrap().prayer.is_none() || prayer.is_none());
+        w.city(id).unwrap().love - 0.2
+    };
+    assert!(gain(Some(Prayer::Heal)) > gain(None) * 1.8);
+}
+
+#[test]
+fn powers_cost_devotion() {
+    for p in Power::ALL {
+        let mut w = world();
+        let (x, y) = at(&w, biggest(&w));
+        w.devotion = p.cost() - 0.5;
+        let before = w.to_bytes();
+        assert_eq!(w.cast(p, x, y), Err(CastError::NotEnoughFaith), "{p:?}");
+        assert!(before == w.to_bytes(), "{p:?} เปลี่ยนโลกทั้งที่ใช้ไม่ได้");
+        w.devotion = p.cost() + 5.0;
+        w.cast(p, x, y).unwrap();
+        assert!((w.devotion - 5.0).abs() < 0.01, "{p:?}");
+    }
+}
+
+#[test]
+fn edges_of_the_map_are_safe() {
+    for p in Power::ALL {
+        let mut w = world();
+        for (x, y) in [(0.0, 0.0), (W as f32 - 0.01, 0.0), (0.0, H as f32 - 0.01), (W as f32 - 0.01, H as f32 - 0.01)] {
+            w.devotion = 1000.0;
+            let _ = w.cast(p, x, y);
+        }
+        for (x, y) in [(-1.0, 5.0), (5.0, H as f32), (f32::NAN, 3.0)] {
+            w.devotion = 1000.0;
+            assert_eq!(w.cast(p, x, y), Err(CastError::OutOfMap));
+            assert_eq!(w.devotion, 1000.0);
+        }
+        w.step();
+        assert_eq!(w.check(), Ok(()));
+    }
+}
+
+#[test]
+fn drowning_the_last_city_ends_the_nation() {
+    let mut w = World::new(3);
+    w.devotion = 1000.0;
+    let (id, n) = (w.cities[0].id, w.cities[0].nation as usize);
+    let (x, y) = at(&w, id);
+    for _ in 0..20 {
+        w.devotion = 1000.0;
+        w.cast(Power::Lower, x, y).unwrap();
+    }
+    assert!(w.city(id).is_none());
+    assert!(w.nations[n].fall.is_some());
+    assert_eq!(w.check(), Ok(()));
+    (0..50).for_each(|_| w.step());
+    assert_eq!(w.check(), Ok(()));
+}
