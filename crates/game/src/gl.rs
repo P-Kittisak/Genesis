@@ -166,6 +166,8 @@ layout(location=4) in vec4 a_extra;
 uniform vec4 u_cam; // กลางจอ x y, ตัวคูณเป็นพิกัดคลิป x y
 uniform float u_time;
 uniform float u_grow;
+uniform int u_mode;
+flat out float v_soft;
 out vec2 v_uv;
 flat out vec4 v_box;
 flat out vec4 v_tint;
@@ -174,7 +176,8 @@ void main() {
   vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1);
   vec2 size = a_uv.zw / 16.0 * a_size.x * u_grow;
   vec2 p = a_pos + vec2((c.x - 0.5) * size.x, -(c.y - a_extra.w) * size.y - a_size.y);
-  p.x += sin(u_time * 1.6 + a_pos.x * 0.8 + a_pos.y * 0.5) * 0.09 * a_extra.y * c.y;
+  if (u_mode == 0) p.x += sin(u_time * 1.6 + a_pos.x * 0.8 + a_pos.y * 0.5) * 0.09 * a_extra.y * c.y;
+  v_soft = a_extra.y;
   gl_Position = vec4((p - u_cam.xy) * u_cam.zw, 0.9 - a_pos.y / 200.0 * 1.8, 1.0);
   float cx = a_extra.z > 0.5 ? 1.0 - c.x : c.x;
   v_uv = a_uv.xy + vec2(cx, 1.0 - c.y) * a_uv.zw;
@@ -188,11 +191,18 @@ in vec2 v_uv;
 flat in vec4 v_box;
 flat in vec4 v_tint;
 flat in float v_alpha;
+flat in float v_soft;
 uniform sampler2D u_art;
 uniform int u_mode; // 0 ภาพทึบ 1 เอฟเฟกต์โปร่ง
 out vec4 color;
+vec4 dot_at(vec2 p) { return texelFetch(u_art, ivec2(clamp(floor(p), v_box.xy, v_box.zw)), 0); }
 void main() {
-  vec4 t = texelFetch(u_art, ivec2(clamp(floor(v_uv), v_box.xy, v_box.zw)), 0);
+  vec4 t = dot_at(v_uv);
+  if (u_mode == 1 && v_soft > 0.0) {
+    // แสงและควันขยายใหญ่มาก เกลี่ยให้เรียบแทนการเห็นเป็นช่อง
+    vec2 q = v_uv - 0.5, f = fract(q);
+    t = mix(mix(dot_at(q), dot_at(q + vec2(1, 0)), f.x), mix(dot_at(q + vec2(0, 1)), dot_at(q + 1.0), f.x), f.y);
+  }
   if (u_mode == 0) {
     if (t.a < 0.5) discard;
     color = vec4(t.a < 0.9 ? t.rgb * v_tint.rgb : t.rgb, 1.0);

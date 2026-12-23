@@ -178,7 +178,7 @@ impl World {
         for (i, level) in sick {
             for j in 0..self.cities.len() {
                 let d = self.cities[i].distance(&self.cities[j]);
-                if j != i && d < 14.0 && self.rng.chance(level * 0.14 * (1.0 - d / 14.0)) {
+                if j != i && d < 18.0 && self.rng.chance(level * 0.3 * (1.0 - d / 18.0)) {
                     self.infect(j, 0.75);
                 }
             }

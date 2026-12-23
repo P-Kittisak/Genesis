@@ -48,7 +48,7 @@ impl World {
             let believers = (1.0 + c.pop / 50.0).log2();
             worship += believers * (0.7 * c.love + 0.9 * c.fear) * if c.faith.is_some() { 1.3 } else { 1.0 };
         }
-        self.devotion = (self.devotion + 0.25 + 0.75 * worship.sqrt()).min(self.devotion_cap().max(self.devotion));
+        self.devotion = (self.devotion + 0.3 + 0.45 * worship.powf(0.4)).min(self.devotion_cap().max(self.devotion));
         for id in 0..self.nations.len() as u32 {
             let n = &self.nations[id as usize];
             let ready = n.fall.is_none() && n.age >= 1 && n.faith.is_none();
@@ -60,7 +60,7 @@ impl World {
 
     /// แต้มศรัทธาที่เก็บได้มากที่สุด โตตามโลก
     pub fn devotion_cap(&self) -> f32 {
-        120.0 + 2.0 * self.cities.len() as f32 + 40.0 * self.age() as f32
+        120.0 + 0.8 * self.cities.len() as f32 + 25.0 * self.age() as f32
     }
 
     fn found_faith(&mut self, id: u32) {

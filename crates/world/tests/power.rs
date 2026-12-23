@@ -105,16 +105,24 @@ fn lightning_breaks_armies_and_burns_forest() {
 
 #[test]
 fn plague_infects_and_spreads() {
-    let mut w = world();
-    let (x, y) = at(&w, biggest(&w));
-    w.cast(Power::Plague, x, y).unwrap();
-    let mut sick = std::collections::BTreeSet::new();
-    for _ in 0..25 {
-        sick.extend(w.cities.iter().filter(|c| c.plague > 0.0).map(|c| c.id));
-        w.step();
+    let mut spread = 0;
+    for seed in 0..6 {
+        let mut w = World::new(seed);
+        (0..300).for_each(|_| w.step());
+        w.devotion = 1000.0;
+        let id = biggest(&w);
+        let (x, y) = at(&w, id);
+        w.cast(Power::Plague, x, y).unwrap();
+        assert!(w.city(id).unwrap().plague > 0.9);
+        let mut sick = std::collections::BTreeSet::new();
+        for _ in 0..25 {
+            sick.extend(w.cities.iter().filter(|c| c.plague > 0.0).map(|c| c.id));
+            w.step();
+        }
+        spread += (sick.len() > 1) as i32;
+        assert_eq!(w.check(), Ok(()));
     }
-    assert!(sick.len() > 1, "{sick:?}");
-    assert_eq!(w.check(), Ok(()));
+    assert!(spread >= 5, "ลามแค่ {spread}/6 โลก");
 }
 
 #[test]
@@ -201,4 +209,19 @@ fn drowning_the_last_city_ends_the_nation() {
     assert_eq!(w.check(), Ok(()));
     (0..50).for_each(|_| w.step());
     assert_eq!(w.check(), Ok(()));
+}
+
+#[test]
+fn repeated_small_miracles_are_told_once() {
+    let mut w = World::new(3);
+    (0..300).for_each(|_| w.step());
+    let id = biggest(&w);
+    let (x, y) = at(&w, id);
+    let before = w.events.len();
+    for _ in 0..5 {
+        w.devotion = 1000.0;
+        w.cast(Power::Rain, x, y).unwrap();
+    }
+    let told = w.events[before..].iter().filter(|e| e.text.contains("ฝนจากเทพ")).count();
+    assert_eq!(told, 1);
 }

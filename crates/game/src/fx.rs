@@ -173,7 +173,7 @@ impl Fx {
             size: size * 0.6,
             grow: size * 0.6,
             color,
-            alpha: 0.42,
+            alpha: 0.62,
             sprite: art.puff,
             bright: false,
         });
@@ -242,7 +242,7 @@ impl Fx {
         match s.power {
             Power::Rain => {
                 if s.age < 2.6 {
-                    for _ in 0..self.count(520.0 * dt) {
+                    for _ in 0..self.count(760.0 * dt) {
                         let (dx, dy) = self.inside(r);
                         self.push(Mote {
                             x: x + dx + 0.6,
@@ -252,10 +252,10 @@ impl Fx {
                             fall: 0.1,
                             age: 0.0,
                             life: 0.5,
-                            size: 0.9,
+                            size: 1.5,
                             grow: 0.0,
-                            color: [214, 236, 255],
-                            alpha: 0.8,
+                            color: [224, 240, 255],
+                            alpha: 1.0,
                             sprite: art.drop,
                             bright: false,
                         });
@@ -310,7 +310,7 @@ impl Fx {
                     for _ in 0..42 {
                         let (dx, dy) = self.inside(r);
                         let c = if s.power == Power::Raise { [176, 148, 112] } else { [196, 222, 234] };
-                        self.smoke(art, x + dx, y + dy, c, 1.1, 1.1);
+                        self.smoke(art, x + dx, y + dy, c, 1.9, 1.3);
                     }
                 }
             }
@@ -330,7 +330,7 @@ impl Fx {
                 if s.age < 1.4 {
                     for _ in 0..self.count(60.0 * dt) {
                         let (dx, dy) = self.inside(2.4);
-                        self.smoke(art, x + dx, y + dy, [122, 168, 62], 1.4, 2.0);
+                        self.smoke(art, x + dx, y + dy, [134, 188, 60], 2.0, 2.2);
                     }
                     for _ in 0..self.count(7.0 * dt) {
                         let (dx, dy) = self.inside(2.0);
@@ -343,7 +343,7 @@ impl Fx {
                     self.shake = self.shake.max(0.85);
                     for _ in 0..self.count(150.0 * dt) {
                         let (dx, dy) = self.inside(r);
-                        self.smoke(art, x + dx, y + dy, [170, 146, 116], 1.0, 1.2);
+                        self.smoke(art, x + dx, y + dy, [186, 160, 126], 1.7, 1.4);
                     }
                 }
             }
@@ -452,7 +452,8 @@ impl Fx {
             let f = m.age / m.life;
             let fade = (f * 8.0).min(1.0) * (1.0 - f).min(0.4) / 0.4;
             let q = Quad::new(m.sprite, m.x, m.y).lift(m.z).scale((m.size + m.grow * f).max(0.02));
-            let q = q.tint(m.color).alpha(m.alpha * fade).centered();
+            let soft = m.sprite == art.puff || m.sprite == art.glow;
+            let q = q.tint(m.color).alpha(m.alpha * fade).centered().sway(soft as u8 as f32);
             if m.bright { bright.push(q) } else { over.push(q) }
         }
         for b in self.bolts.iter() {
@@ -460,7 +461,7 @@ impl Fx {
             let a = (1.0 - b.age / 0.34) * flicker;
             for &(x, y, z) in &b.points {
                 let q = Quad::new(art.puff, x, y).lift(z).centered();
-                bright.push(q.scale(1.0).tint([130, 160, 255]).alpha(a * 0.6));
+                bright.push(q.sway(1.0).tint([130, 160, 255]).alpha(a * 0.6));
                 over.push(Quad::new(art.spark, x, y).lift(z).centered().scale(1.5).alpha(a));
                 over.push(Quad::new(art.spark, x, y).lift(z + 0.2).centered().scale(1.2).alpha(a));
             }
@@ -474,7 +475,8 @@ impl Fx {
             let z = rocket_height(l.age);
             over.push(Quad::new(art.rocket, l.x, l.y).lift(z).scale(1.1).tint(l.color));
             if l.age > 0.6 {
-                bright.push(Quad::new(art.glow, l.x, l.y).lift(z).centered().scale(0.9).tint([255, 190, 110]));
+                bright
+                    .push(Quad::new(art.glow, l.x, l.y).lift(z).centered().sway(1.0).scale(0.9).tint([255, 190, 110]));
             }
         }
     }

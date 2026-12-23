@@ -40,10 +40,11 @@ pub fn find(map: &Map, from: (u16, u16), to: (u16, u16), sail: Sail, limit: usiz
     if sail != Sail::Ocean && map.regions[sail as usize][start] != map.regions[sail as usize][goal] {
         return None;
     }
+    // เดาสูงกว่าทางที่ถูกที่สุดเล็กน้อย เส้นทางอาจอ้อมนิดหน่อยแต่ค้นเร็วขึ้นหลายเท่า
     let guess = |i: usize| {
         let dx = (i % W).abs_diff(to.0 as usize) as f32;
         let dy = (i / W).abs_diff(to.1 as usize) as f32;
-        (dx.max(dy) + 0.41 * dx.min(dy)) * 0.5
+        (dx.max(dy) + 0.41 * dx.min(dy)) * 0.85
     };
     let mut best = vec![f32::INFINITY; W * H];
     let mut back = vec![u8::MAX; W * H];

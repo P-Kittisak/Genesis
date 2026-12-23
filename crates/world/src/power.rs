@@ -1,6 +1,6 @@
 //! พลังพระเจ้า: ทางเดียวที่ผู้เล่นเปลี่ยนโลกได้
 
-use crate::chronicle::EventKind;
+use crate::chronicle::{Event, EventKind};
 use crate::map::{H, SEA, W};
 use crate::state::*;
 use crate::tech;
@@ -129,7 +129,7 @@ impl World {
             Power::Raise | Power::Lower => {
                 let sign = if power == Power::Raise { 1.0 } else { -1.0 };
                 for (i, d) in self.map.disc(x, y, r) {
-                    let push = sign * 0.075 * (1.0 - (d / r).powi(2) * 0.8);
+                    let push = sign * 0.11 * (1.0 - (d / r).powi(2) * 0.8);
                     self.map.elev[i] = (self.map.elev[i] + push).clamp(0.05, 0.98);
                 }
                 self.reshape(x, y, r);
@@ -182,11 +182,12 @@ impl World {
                     self.map.elev[i] = (self.map.elev[i] - 0.2 * near * near + rim).clamp(floor, 0.98);
                     self.map.boost[i] = -100;
                     self.map.wood[i] = 0;
+                    self.map.land_use[i] = 0;
                 }
                 self.reshape(x, y, r);
                 self.units.retain(|u| (u.pos().0 - x).hypot(u.pos().1 - y) > r);
                 for &(id, d) in &hit {
-                    self.hurt(id, Cause::Divine, 0.92 - 0.35 * d / r, 0.45);
+                    self.hurt(id, Cause::Divine, 0.97 - 0.4 * d / r, 0.45);
                 }
                 // เห็นแสงวาบกันทั้งโลก
                 self.cities.iter_mut().for_each(|c| c.fear = (c.fear + 0.08).min(1.0));
@@ -221,6 +222,11 @@ impl World {
             _ => return,
         };
         let weight = if matches!(power, Power::Meteor | Power::Quake) { 2 } else { 1 };
+        // ใช้พลังเดิมซ้ำที่เดิมติดกัน เล่าครั้งเดียวพอ
+        let told = |e: &Event| e.year > self.year - 10 && e.text == text;
+        if weight == 1 && self.events.iter().rev().take(30).any(told) {
+            return;
+        }
         self.tell(EventKind::Miracle, weight, (x as u16, y as u16), [nation, None], text);
     }
 
