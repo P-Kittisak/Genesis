@@ -225,3 +225,28 @@ fn repeated_small_miracles_are_told_once() {
     let told = w.events[before..].iter().filter(|e| e.text.contains("ฝนจากเทพ")).count();
     assert_eq!(told, 1);
 }
+
+#[test]
+fn only_besieged_cities_pray_for_rescue() {
+    // กำแพงพังเพราะแผ่นดินไหว ไม่มีกองทัพให้ผ่า จึงไม่ควรขอให้ช่วย
+    let mut w = World::new(3);
+    (0..900).for_each(|_| w.step());
+    let sieges = |w: &World| -> Vec<u32> { w.units.iter().filter(|u| u.siege).filter_map(|u| u.target).collect() };
+    let mut rescued = 0;
+    for round in 0..300 {
+        if round % 10 == 0 {
+            w.devotion = 1000.0;
+            let c = &w.cities[round % w.cities.len()];
+            let (x, y) = (c.x as f32, c.y as f32);
+            w.cast(Power::Quake, x, y).unwrap();
+        }
+        let before = sieges(&w);
+        w.step();
+        let after = sieges(&w);
+        for c in w.cities.iter().filter(|c| c.prayer == Some(Prayer::Save)) {
+            assert!(before.contains(&c.id) || after.contains(&c.id), "ปี {} เมือง{}ไม่มีใครล้อม", w.year, c.name);
+            rescued += 1;
+        }
+    }
+    assert!(rescued > 0, "ไม่มีเมืองใดขอให้ช่วยเลย");
+}

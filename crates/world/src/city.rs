@@ -86,6 +86,7 @@ impl World {
 
     pub(crate) fn live_cities(&mut self) {
         let year = self.year;
+        let besieged: Vec<u32> = self.units.iter().filter(|u| u.siege).filter_map(|u| u.target).collect();
         let mut dead = Vec::new();
         for i in 0..self.cities.len() {
             let cap = self.capacity(&self.cities[i]);
@@ -117,7 +118,7 @@ impl World {
             let dry = self.map.boost[c.tile()] < -25;
             let need = if c.plague > 0.25 {
                 Some(Prayer::Heal)
-            } else if c.walls < 0.6 {
+            } else if besieged.contains(&c.id) {
                 Some(Prayer::Save)
             } else if dry || c.hunger() > 0.15 {
                 Some(Prayer::Rain)

@@ -7,7 +7,7 @@ use crate::scene::Scene;
 use crate::store;
 use crate::terrain::Terrain;
 use glow::HasContext;
-use gw_view::Camera;
+use gw_view::{Camera, Pace};
 use gw_world::map::{H, W};
 use gw_world::{CastError, EventKind, Power, World};
 use std::cell::RefCell;
@@ -58,8 +58,7 @@ pub struct Game {
     glide: Option<(f32, f32, f32)>,
     town_clock: f32,
     save_clock: f32,
-    slow: f32,
-    quality: f32,
+    pace: Pace,
     canvas: HtmlCanvasElement,
     gl: Gl,
     terrain: Terrain,
@@ -176,8 +175,7 @@ impl Game {
             glide: None,
             town_clock: 0.0,
             save_clock: 0.0,
-            slow: 0.0,
-            quality: 1.0,
+            pace: Pace::default(),
             terrain: Terrain::new(&gl)?,
             program,
             uniforms,
@@ -227,7 +225,7 @@ impl Game {
 
     /// พิกเซลจริงของ canvas ต่อพิกเซล CSS
     pub fn ratio(&self) -> f32 {
-        pixel_ratio() * self.quality
+        pixel_ratio() * self.pace.quality
     }
 
     pub fn save(&mut self) {
@@ -247,7 +245,7 @@ impl Game {
         self.time += dt;
         if real < 0.5 && real > 0.0 {
             self.fps += (1.0 / real - self.fps) * 0.05;
-            self.adapt(real);
+            self.pace.frame(real);
         }
         self.resize();
         self.advance(dt);
@@ -260,15 +258,6 @@ impl Game {
             if self.save_clock > 60.0 {
                 self.save();
             }
-        }
-    }
-
-    /// เครื่องวาดไม่ทัน 55 ภาพต่อวินาทีต่อเนื่อง ลดความละเอียดลงทีละขั้น
-    fn adapt(&mut self, real: f32) {
-        self.slow = if real > 1.0 / 55.0 { self.slow + real } else { (self.slow - real * 2.0).max(0.0) };
-        if self.slow > 1.5 && self.quality > 0.5 {
-            self.quality = (self.quality * 0.85).max(0.5);
-            self.slow = 0.0;
         }
     }
 

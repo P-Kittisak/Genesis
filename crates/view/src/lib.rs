@@ -2,7 +2,9 @@
 
 pub mod art;
 mod camera;
+mod pace;
 mod paint;
 pub mod town;
 
 pub use camera::Camera;
+pub use pace::Pace;
