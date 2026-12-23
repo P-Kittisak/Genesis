@@ -50,3 +50,28 @@ fn late_worlds_stay_small_and_fast() {
     assert!(size < 1_200_000, "{size}");
     assert!(ms < 1.0, "{ms}");
 }
+
+/// ผู้เล่นปิดเกมได้ทุกปี ไฟล์ของโลกที่อายุเท่าไรก็ต้องเปิดได้
+#[test]
+fn worlds_of_every_age_load_again() {
+    let runs: Vec<_> = (0..6)
+        .map(|seed| {
+            std::thread::spawn(move || {
+                let mut w = World::new(seed);
+                let mut bad = vec![];
+                for _ in 0..3200 {
+                    w.step();
+                    if let Err(e) = w.check() {
+                        bad.push(format!("โลก {seed} ปี {}: {e}", w.year));
+                    }
+                    if w.year % 100 == 0 && World::from_bytes(&w.to_bytes()).is_err() {
+                        bad.push(format!("โลก {seed} ปี {}: เปิดไม่ได้", w.year));
+                    }
+                }
+                bad
+            })
+        })
+        .collect();
+    let bad: Vec<String> = runs.into_iter().flat_map(|r| r.join().unwrap()).collect();
+    assert!(bad.is_empty(), "{} ครั้ง เช่น {:#?}", bad.len(), &bad[..bad.len().min(12)]);
+}

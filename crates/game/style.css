@@ -181,10 +181,16 @@ figcaption { display: flex; justify-content: space-between; gap: 8px; font-size:
   .powers svg { width: 30px; height: 30px; }
   .gist { flex-wrap: wrap; gap: 0 8px; font-size: 13.5px; text-align: center; }
   .news { bottom: 112px; }
-  .news li:nth-last-child(n + 2) { display: none; }
-  .tab { font-size: 13px; padding: 0 4px; }
-  .speed button { min-width: 32px; font-size: 14px; }
+  .news li:nth-last-child(n + 2), body:has(canvas.armed) .news { display: none; }
+  .top { gap: 0 4px; }
+  .tab { font-size: 13px; padding: 0 3px; }
+  .speed button { min-width: 28px; padding: 0 3px; font-size: 14px; }
   .menu { padding: 24px; border: 0; }
+}
+/* จอแคบมาก แถบบนมีสามบรรทัด */
+@media (max-width: 379px) {
+  .card, .card.side { top: 126px; max-height: calc(58dvh - 126px); }
+  .card.side { max-height: calc(100dvh - 126px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .news li { animation: none; }
