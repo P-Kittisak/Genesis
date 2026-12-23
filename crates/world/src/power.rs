@@ -192,6 +192,7 @@ impl World {
                 self.cities.iter_mut().for_each(|c| c.fear = (c.fear + 0.08).min(1.0));
             }
         }
+        self.map.version += 1;
         self.bury();
         self.chronicle_miracle(power, x, y, closest);
         self.sum_nations();

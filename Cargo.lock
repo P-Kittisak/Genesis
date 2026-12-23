@@ -534,15 +534,24 @@ version = "1.0.0"
 dependencies = [
  "console_error_panic_hook",
  "glow",
+ "gw-view",
  "gw-world",
  "js-sys",
  "leptos",
  "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
 name = "gw-server"
 version = "1.0.0"
+
+[[package]]
+name = "gw-view"
+version = "1.0.0"
+dependencies = [
+ "gw-world",
+]
 
 [[package]]
 name = "gw-world"

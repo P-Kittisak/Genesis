@@ -6,8 +6,17 @@ publish.workspace = true
 
 [dependencies]
 gw-world.workspace = true
+gw-view.workspace = true
 leptos = { version = "0.8", features = ["csr"] }
 glow = "0.16"
 wasm-bindgen = "0.2"
 js-sys = "0.3"
 console_error_panic_hook = "0.1"
+
+[dependencies.web-sys]
+version = "0.3"
+features = [
+    "CanvasRenderingContext2d", "Document", "VisibilityState", "DomRect", "Element", "EventTarget", "HtmlCanvasElement", "HtmlElement",
+    "HtmlInputElement", "ImageData", "KeyboardEvent", "Location", "Performance", "PointerEvent", "Storage", "TextMetrics",
+    "WebGl2RenderingContext", "WheelEvent", "Window",
+]

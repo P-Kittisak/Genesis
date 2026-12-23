@@ -1,12 +1,14 @@
 //! ชีวิตของเมือง: อาหาร การเติบโต โรค ภัยแล้ง และการตั้งเมืองใหม่
 
 use crate::chronicle::EventKind;
-use crate::map::{Biome, FIELD, H, NO_FLOW, ROAD, Res, W};
+use crate::map::{Biome, FIELD, H, NO_FLOW, ROAD, Res, TOWN, W};
 use crate::names;
 use crate::state::*;
 use crate::tech::{self, DISCOVERIES};
 
 pub(crate) const MAX_CITIES: usize = 220;
+/// รัศมีของพื้นเมืองที่ปูถนนแล้วในแต่ละยุค
+const PAVED: [f32; 8] = [0.0, 0.0, 0.0, 0.9, 1.1, 1.6, 2.1, 2.7];
 const RADIUS: [f32; 8] = [2.3, 2.8, 3.0, 3.2, 3.5, 3.8, 4.3, 5.0];
 /// คนที่ทุ่งหญ้าหนึ่งช่องเลี้ยงได้ก่อนมีการค้นพบใดๆ
 const PEOPLE_PER_FOOD: f32 = 11.0;
@@ -302,7 +304,10 @@ impl World {
                 if d < 1.2 {
                     self.map.wood[i] = 0;
                 }
-                if arable && n.age >= 1 && self.map.owner[i] == c.nation as u16 + 1 {
+                if d < PAVED[n.age as usize] * (0.4 + 0.6 * full) && self.map.is_land(i) {
+                    self.map.land_use[i] = self.map.land_use[i] & !FIELD | TOWN;
+                    self.map.wood[i] = 0;
+                } else if arable && n.age >= 1 && self.map.owner[i] == c.nation as u16 + 1 {
                     self.map.land_use[i] |= FIELD;
                 }
             }

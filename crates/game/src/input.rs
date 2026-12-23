@@ -1,0 +1,132 @@
+//! เมาส์ นิ้ว และคีย์บอร์ด
+
+use crate::engine::{self, SPEEDS};
+use gw_world::Power;
+use std::cell::RefCell;
+use web_sys::{KeyboardEvent, PointerEvent};
+
+#[derive(Default)]
+struct Hands {
+    /// นิ้วหรือปุ่มที่กดอยู่: หมายเลข ตำแหน่ง
+    down: Vec<(i32, f32, f32)>,
+    start: (f32, f32),
+    dragged: bool,
+    painting: bool,
+}
+
+thread_local! {
+    static HANDS: RefCell<Hands> = RefCell::default();
+}
+
+fn spot(e: &PointerEvent) -> (f32, f32) {
+    (e.client_x() as f32, e.client_y() as f32)
+}
+
+pub fn down(e: &PointerEvent) {
+    let (x, y) = spot(e);
+    HANDS.with_borrow_mut(|h| {
+        h.down.retain(|d| d.0 != e.pointer_id());
+        h.down.push((e.pointer_id(), x, y));
+        if h.down.len() == 1 {
+            (h.start, h.dragged) = ((x, y), false);
+            h.painting = e.button() == 0 && engine::with(|g| g.molds()).unwrap_or(false);
+            if h.painting && e.pointer_type() == "mouse" {
+                engine::with(|g| {
+                    g.hover(Some((x, y)));
+                    g.paint(true);
+                });
+            }
+        } else {
+            // นิ้วที่สองแตะ เปลี่ยนเป็นเลื่อนและซูม
+            (h.dragged, h.painting) = (true, false);
+            engine::with(|g| g.paint(false));
+        }
+    });
+}
+
+pub fn moved(e: &PointerEvent) {
+    let (x, y) = spot(e);
+    HANDS.with_borrow_mut(|h| {
+        if e.pointer_type() == "mouse" || h.painting {
+            engine::with(|g| g.hover(Some((x, y))));
+        }
+        let Some(k) = h.down.iter().position(|d| d.0 == e.pointer_id()) else { return };
+        let (ox, oy) = (h.down[k].1, h.down[k].2);
+        if h.down.len() == 1 {
+            if (x - h.start.0).hypot(y - h.start.1) > 6.0 && !h.dragged {
+                h.dragged = true;
+                if h.painting {
+                    engine::with(|g| g.paint(true));
+                }
+            }
+            if h.dragged && !h.painting {
+                engine::with(|g| g.pan(x - ox, y - oy));
+            }
+        } else if h.down.len() == 2 {
+            let other = h.down[1 - k];
+            let before = (ox - other.1).hypot(oy - other.2).max(1.0);
+            let after = (x - other.1).hypot(y - other.2).max(1.0);
+            engine::with(|g| {
+                g.pan((x - ox) / 2.0, (y - oy) / 2.0);
+                g.zoom(Some(((x + other.1) / 2.0, (y + other.2) / 2.0)), after / before);
+            });
+        }
+        (h.down[k].1, h.down[k].2) = (x, y);
+    });
+}
+
+pub fn up(e: &PointerEvent, cancelled: bool) {
+    let (x, y) = spot(e);
+    HANDS.with_borrow_mut(|h| {
+        let held = h.down.len();
+        h.down.retain(|d| d.0 != e.pointer_id());
+        if held == 0 {
+            return;
+        }
+        let mouse_paint = h.painting && e.pointer_type() == "mouse";
+        engine::with(|g| g.paint(false));
+        if held == 1 && !h.dragged && !cancelled && !mouse_paint {
+            if e.button() == 2 {
+                engine::with(|g| g.power = None);
+            } else if e.button() == 0 {
+                engine::with(|g| g.click(x, y));
+            }
+        }
+        if h.down.is_empty() {
+            h.painting = false;
+            if e.pointer_type() != "mouse" {
+                engine::with(|g| g.hover(None));
+            }
+        }
+    });
+}
+
+/// ปุ่มที่สั่งตัวเกมโดยตรง คืน true ถ้าใช้ปุ่มนั้นแล้ว
+pub fn key(e: &KeyboardEvent) -> bool {
+    if e.ctrl_key() || e.alt_key() || e.meta_key() {
+        return false;
+    }
+    let code = e.code();
+    engine::with(|g| {
+        if let Some(k) = code.strip_prefix("Digit").and_then(|d| d.parse::<usize>().ok()) {
+            if let Some(p) = k.checked_sub(1).and_then(|k| Power::ALL.get(k)) {
+                g.power = if g.power == Some(*p) { None } else { Some(*p) };
+            }
+            return true;
+        }
+        match code.as_str() {
+            "Space" => g.toggle_pause(),
+            "BracketLeft" | "Comma" => g.speed = g.speed.saturating_sub(1),
+            "BracketRight" | "Period" => g.speed = (g.speed + 1).min(SPEEDS.len() - 1),
+            "ArrowLeft" | "KeyA" => g.pan(90.0, 0.0),
+            "ArrowRight" | "KeyD" => g.pan(-90.0, 0.0),
+            "ArrowUp" | "KeyW" => g.pan(0.0, 90.0),
+            "ArrowDown" | "KeyS" => g.pan(0.0, -90.0),
+            "Equal" | "NumpadAdd" => g.zoom(None, 1.25),
+            "Minus" | "NumpadSubtract" => g.zoom(None, 0.8),
+            _ => return false,
+        }
+        true
+    })
+    .unwrap_or(false)
+}

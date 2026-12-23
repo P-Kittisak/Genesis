@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/world", "crates/server", "crates/game"]
-default-members = ["crates/world", "crates/server"]
+members = ["crates/world", "crates/view", "crates/server", "crates/game"]
+default-members = ["crates/world", "crates/view", "crates/server"]
 
 [workspace.package]
 version = "1.0.0"
@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 gw-world = { path = "crates/world" }
+gw-view = { path = "crates/view" }
 
 [profile.dev]
 debug = "line-tables-only"
@@ -25,3 +26,10 @@ inherits = "release"
 opt-level = 3
 lto = true
 codegen-units = 1
+
+# ใช้ตอนพัฒนา: trunk build --release --cargo-profile wasm-quick
+[profile.wasm-quick]
+inherits = "release"
+opt-level = 2
+incremental = true
+codegen-units = 16

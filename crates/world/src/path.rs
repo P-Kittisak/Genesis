@@ -14,18 +14,22 @@ pub enum Sail {
 
 fn cost(map: &Map, i: usize, sail: Sail) -> Option<f32> {
     if map.land_use[i] & ROAD != 0 {
-        return Some(0.6);
+        return Some(0.5);
     }
-    Some(match map.biome[i] {
-        Biome::Ocean if sail < Sail::Ocean => return None,
-        Biome::Shallows if sail < Sail::Coast => return None,
-        Biome::Ocean => 0.7,
-        Biome::Shallows => 0.9,
-        Biome::Grass | Biome::Savanna => 1.0,
-        Biome::Forest | Biome::Desert | Biome::Taiga | Biome::Tundra => 1.5,
-        Biome::Jungle | Biome::Hill | Biome::Snow => 2.0,
-        Biome::Mountain => 6.0,
-    })
+    // ข้ามแม่น้ำได้ แต่ไม่เดินทวนไปตามลำน้ำ
+    let ford = if map.is_river(i) { 1.6 } else { 0.0 };
+    Some(
+        ford + match map.biome[i] {
+            Biome::Ocean if sail < Sail::Ocean => return None,
+            Biome::Shallows if sail < Sail::Coast => return None,
+            Biome::Ocean => 0.7,
+            Biome::Shallows => 0.9,
+            Biome::Grass | Biome::Savanna => 1.0,
+            Biome::Forest | Biome::Desert | Biome::Taiga | Biome::Tundra => 1.5,
+            Biome::Jungle | Biome::Hill | Biome::Snow => 2.0,
+            Biome::Mountain => 6.0,
+        },
+    )
 }
 
 /// เส้นทางรวมต้นทางและปลายทาง หรือ None ถ้าไปไม่ถึงภายใน `limit` ช่องที่ค้น
@@ -39,7 +43,7 @@ pub fn find(map: &Map, from: (u16, u16), to: (u16, u16), sail: Sail, limit: usiz
     let guess = |i: usize| {
         let dx = (i % W).abs_diff(to.0 as usize) as f32;
         let dy = (i / W).abs_diff(to.1 as usize) as f32;
-        (dx.max(dy) + 0.41 * dx.min(dy)) * 0.6
+        (dx.max(dy) + 0.41 * dx.min(dy)) * 0.5
     };
     let mut best = vec![f32::INFINITY; W * H];
     let mut back = vec![u8::MAX; W * H];

@@ -104,6 +104,8 @@ impl Res {
 /// ช่องที่คนใช้: ไร่นา ถนน
 pub const FIELD: u8 = 1;
 pub const ROAD: u8 = 2;
+/// พื้นเมืองที่ปูแล้ว
+pub const TOWN: u8 = 4;
 
 #[derive(Clone)]
 pub struct Map {
@@ -127,6 +129,8 @@ pub struct Map {
     pub drained: Vec<u32>,
     /// เพิ่มเมื่อภูมิประเทศเปลี่ยน ให้ตัววาดรู้ว่าต้องส่งใหม่
     pub version: u32,
+    /// เพิ่มเฉพาะเมื่อบก ทะเล หรือความสูงเปลี่ยน ไม่ได้บันทึกลงไฟล์
+    pub shape: u32,
 }
 
 impl Map {
@@ -141,9 +145,12 @@ impl Map {
                 let wx = (fbm(s ^ 11, fx / 40.0, fy / 40.0, 3) - 0.5) * 46.0;
                 let wy = (fbm(s ^ 12, fx / 40.0, fy / 40.0, 3) - 0.5) * 46.0;
                 let land = fbm(s ^ 13, (fx + wx) / 62.0, (fy + wy) / 62.0, 5);
-                let ex = (fx.min(W as f32 - 1.0 - fx) / 34.0).min(1.0);
-                let ey = (fy.min(H as f32 - 1.0 - fy) / 24.0).min(1.0);
-                let edge = ex * (2.0 - ex) * ey * (2.0 - ey);
+                // ขอบโลกเป็นทะเลเสมอ แต่แนวชายฝั่งคดเคี้ยวไม่ขนานกับขอบแผนที่
+                let (cx, cy) = (fx + wx * 1.5, fy + wy * 1.2);
+                let ex = (cx.min(W as f32 - 1.0 - cx) / 52.0).clamp(0.0, 1.0);
+                let ey = (cy.min(H as f32 - 1.0 - cy) / 38.0).clamp(0.0, 1.0);
+                let rim = (fx.min(W as f32 - 1.0 - fx).min(fy).min(H as f32 - 1.0 - fy) / 9.0).min(1.0);
+                let edge = ex * (2.0 - ex) * ey * (2.0 - ey) * rim;
                 raw[y * W + x] = land * (0.35 + 0.65 * edge) - (1.0 - edge) * 0.25;
             }
         }
@@ -184,6 +191,7 @@ impl Map {
             regions: [Vec::new(), Vec::new()],
             drained: Vec::new(),
             version: 0,
+            shape: 0,
         };
         map.climate(s);
         map.rivers(s);
@@ -217,6 +225,7 @@ impl Map {
 
     /// ต้องเรียกใหม่ทุกครั้งที่บกหรือทะเลเปลี่ยน
     pub fn find_regions(&mut self) {
+        self.shape += 1;
         for shallows in [false, true] {
             let open = |i: usize| self.is_land(i) || (shallows && self.biome[i] == Biome::Shallows);
             let mut region = vec![0u16; W * H];
