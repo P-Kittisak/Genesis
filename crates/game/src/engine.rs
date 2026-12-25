@@ -92,6 +92,8 @@ pub struct Game {
     town_clock: f32,
     save_clock: f32,
     pace: Pace,
+    /// คลิปเปิดเกมบังอยู่ ไม่ต้องวาดให้เปลืองแรง
+    pub asleep: bool,
     /// การ์ดจอถูกยึดคืน หยุดทุกอย่างจนกว่าจะได้กลับมา
     lost: bool,
     canvas: HtmlCanvasElement,
@@ -284,6 +286,7 @@ impl Game {
             town_clock: 0.0,
             save_clock: 0.0,
             pace: Pace::default(),
+            asleep: false,
             lost: false,
             stage,
             relief: Relief::default(),
@@ -355,7 +358,8 @@ impl Game {
     }
 
     fn frame(&mut self, t: f64) {
-        if self.lost {
+        // วาดไว้ก่อนสองสามเฟรม ปิดคลิปแล้วจะเห็นโลกทันที
+        if self.lost || (self.asleep && self.time > 0.2) {
             return;
         }
         let real = ((t - self.last) / 1000.0).max(0.0) as f32;

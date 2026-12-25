@@ -7,6 +7,7 @@ mod gl;
 mod hand;
 mod icons;
 mod input;
+mod intro;
 mod labels;
 mod scene;
 mod sound;

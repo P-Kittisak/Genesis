@@ -10,6 +10,7 @@ gw-view.workspace = true
 leptos = { version = "0.8", features = ["csr"] }
 glow = "0.16"
 wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 console_error_panic_hook = "0.1"
 glam = "0.30"
@@ -21,6 +22,6 @@ features = [
     "AudioScheduledSourceNode", "BaseAudioContext", "BiquadFilterNode", "BiquadFilterType", "ConvolverNode",
     "DynamicsCompressorNode", "GainNode", "OscillatorNode", "OscillatorType",
     "CanvasRenderingContext2d", "Document", "VisibilityState", "DomRect", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement",
-    "HtmlInputElement", "ImageData", "KeyboardEvent", "Location", "Performance", "PointerEvent", "Storage", "TextMetrics",
+    "HtmlInputElement", "HtmlMediaElement", "HtmlVideoElement", "MediaQueryList", "ImageData", "KeyboardEvent", "Location", "Performance", "PointerEvent", "Storage", "TextMetrics",
     "WebGl2RenderingContext", "WheelEvent", "Window",
 ]

@@ -3,6 +3,7 @@
 use crate::cards::{self, Card, CityCard, Hud, NationCard, Row, Tie};
 use crate::engine::{self, Pick, SPEEDS};
 use crate::icons::{planet_icon, power_icon};
+use crate::intro::{self, Intro, Replay};
 use crate::story::{Chips, OwlTalk, Story, StoryModal, person_card};
 use crate::{input, sound, store};
 use gw_view::narrator::Topic;
@@ -31,6 +32,8 @@ pub struct Ui {
     pub story: RwSignal<Option<Story>>,
     /// กำลังเดินทางข้ามดาว
     pub warp: RwSignal<bool>,
+    /// คลิปเปิดเกมกำลังเล่น
+    pub intro: RwSignal<bool>,
     /// คำพูดของอาลักษณ์
     pub owl: RwSignal<Option<(u32, String)>>,
     rows: RwSignal<Vec<Row>>,
@@ -125,6 +128,7 @@ pub fn App() -> impl IntoView {
         panel: RwSignal::new(None),
         story: RwSignal::new(None),
         warp: RwSignal::new(false),
+        intro: RwSignal::new(intro::is_due()),
         owl: RwSignal::new(None),
         rows: RwSignal::new(vec![]),
         fallen: RwSignal::new(false),
@@ -352,6 +356,7 @@ pub fn App() -> impl IntoView {
         >
             {move || ui.notice.get().map(|n| n.0)}
         </div>
+        <Intro />
     }
 }
 
@@ -463,6 +468,7 @@ fn Menu() -> impl IntoView {
                 />
                 <small>"เลขเดียวกันได้แผนที่เดียวกัน"</small>
             </label>
+            <Replay />
         </main>
     }
 }

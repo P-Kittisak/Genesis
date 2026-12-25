@@ -89,6 +89,11 @@ pub fn set_resume(slot: usize) {
     set_number("resume", slot as f32);
 }
 
+/// กำลังจะกลับเข้าโลกเดิมหลังเปิดหน้าใหม่
+pub fn resuming() -> bool {
+    number("resume", -1.0) >= 0.0
+}
+
 /// อ่านแล้วลืม
 pub fn take_resume() -> Option<usize> {
     let slot = number("resume", -1.0);
