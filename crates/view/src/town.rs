@@ -29,7 +29,8 @@ pub fn spots(city: &City, map: &Map, count: usize) -> Vec<Spot> {
         if out.len() == count {
             break;
         }
-        let ring = 0.5 * (k as f32).sqrt();
+        // เว้นลานรอบอาคารหลัก
+        let ring = if k == 0 { 0.0 } else { 0.56 * (k as f32 + 1.9).sqrt() };
         let angle = turn + k as f32 * 2.399_963;
         let wobble = |n: i32| (hash2(seed, k as i32, n) - 0.5) * 0.22;
         let x = cx + ring * angle.cos() + wobble(1);

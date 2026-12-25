@@ -1,33 +1,86 @@
-use gw_view::{Camera, art::Art, town};
+use gw_view::models::Kit;
+use gw_view::{Camera, Relief, art::Art, town};
 use gw_world::World;
 use gw_world::map::{H, W};
 
+fn land(w: &World) -> Relief {
+    let mut r = Relief::default();
+    assert!(r.sync(&w.map) && !r.sync(&w.map), "ต้องทำใหม่เฉพาะเมื่อแผ่นดินเปลี่ยน");
+    r
+}
+
 #[test]
-fn camera_round_trips_and_stays_on_the_map() {
+fn camera_finds_the_ground_under_the_pointer_at_every_angle() {
+    let w = World::new(6);
+    let land = land(&w);
     let mut cam = Camera::new(1600.0, 900.0);
-    cam.look_at(120.0, 80.0, 20.0);
-    let (wx, wy) = cam.to_world(300.0, 700.0);
-    let (sx, sy) = cam.to_screen(wx, wy);
-    assert!((sx - 300.0).abs() < 0.01 && (sy - 700.0).abs() < 0.01);
-    // ซูมแล้วจุดใต้เมาส์อยู่ที่เดิม
-    cam.zoom_at(300.0, 700.0, 1.5);
-    let (ax, ay) = cam.to_world(300.0, 700.0);
-    assert!((ax - wx).abs() < 0.01 && (ay - wy).abs() < 0.01);
+    for (zoom, yaw, tilt) in [(8.0, 0.0, 0.0), (40.0, 0.9, 0.0), (120.0, -2.2, 0.3), (600.0, 3.0, -0.1)] {
+        cam.look_at(150.0, 90.0, zoom);
+        (cam.yaw, cam.tilt) = (yaw, tilt);
+        cam.ride(&land, 0.0);
+        for (sx, sy) in [(800.0, 520.0), (500.0, 700.0), (1200.0, 800.0)] {
+            let (x, y) = cam.to_world(&land, sx, sy);
+            let (px, py, _) = cam.project(glam::Vec3::new(x, land.ground(x, y), y)).unwrap();
+            assert!((px - sx).abs() < 2.0 && (py - sy).abs() < 2.0, "ซูม {zoom}: {sx},{sy} กลายเป็น {px},{py}");
+        }
+        let eye = cam.eye();
+        assert!(eye.y + cam.drop(eye.x, eye.z) > land.ground(eye.x, eye.z), "กล้องมุดดิน");
+    }
+}
+
+#[test]
+fn camera_zooms_toward_the_pointer_and_stays_on_the_map() {
+    let w = World::new(6);
+    let land = land(&w);
+    let mut cam = Camera::new(1600.0, 900.0);
+    cam.look_at(150.0, 90.0, 60.0);
+    cam.ride(&land, 0.0);
+    let before = cam.to_world(&land, 700.0, 600.0);
+    cam.zoom_at(&land, 700.0, 600.0, 1.2);
+    let after = cam.to_world(&land, 700.0, 600.0);
+    assert!((after.0 - before.0).hypot(after.1 - before.1) < 0.6, "{before:?} {after:?}");
     cam.pan(1e9, -1e9);
     assert!((0.0..=W as f32).contains(&cam.x) && (0.0..=H as f32).contains(&cam.y));
-    cam.zoom_at(0.0, 0.0, 1e9);
-    assert!(cam.zoom <= Camera::MAX_ZOOM);
-    cam.zoom_at(0.0, 0.0, 1e-9);
+    cam.zoom_at(&land, 0.0, 0.0, 1e9);
+    assert!(cam.zoom <= cam.max_zoom());
+    cam.zoom_at(&land, 0.0, 0.0, 1e-9);
     assert!(cam.zoom >= cam.min_zoom());
+}
+
+#[test]
+fn relief_agrees_with_the_map_about_land_and_sea() {
+    let w = World::new(9);
+    let land = land(&w);
+    let mut wrong = 0;
+    for i in 0..W * H {
+        let h = land.depth((i % W) as f32 + 0.5, (i / W) as f32 + 0.5);
+        wrong += usize::from((h > 0.0) != w.map.is_land(i));
+    }
+    assert!(wrong < W * H / 200, "ไม่ตรงกัน {wrong} ช่อง");
+    assert!(land.ground(-5.0, 3.0) == 0.0);
+}
+
+#[test]
+fn models_are_whole_and_their_baked_shade_is_fresh() {
+    let kit = Kit::load();
+    assert!(kit.meshes.len() > 200);
+    for (m, name) in kit.meshes.iter().zip(&kit.names) {
+        assert!(!m.index.is_empty() && m.coarse <= m.index.len() && m.coarse > 0, "{name}");
+        assert!(m.index.len().is_multiple_of(3) && m.coarse.is_multiple_of(3), "{name}");
+        assert!(m.index.iter().all(|i| (*i as usize) < m.verts.len()), "{name}");
+        assert!(m.verts.iter().all(|v| v.pos.iter().all(|p| p.is_finite() && p.abs() < 20.0)), "{name}");
+        assert!(m.verts.len() < 18_000, "{name} หนักไป {}", m.verts.len());
+    }
+    assert!(kit.baked_is_fresh(), "แก้โมเดลแล้วต้องรัน cargo run --release -p gw-view --example bake");
 }
 
 #[test]
 fn sprites_do_not_overlap_and_are_not_empty() {
     let art = Art::paint();
     let all = art.all();
-    assert!(all.len() > 80);
+    assert!(all.len() > 20);
     for (i, a) in all.iter().enumerate() {
-        assert!(a.x + a.w <= art.size && a.y + a.h <= art.size);
+        assert!(a.x + a.w <= art.size && a.y + a.h <= art.size && a.wide > 0.0);
         let solid = (a.y..a.y + a.h)
             .flat_map(|y| (a.x..a.x + a.w).map(move |x| (x, y)))
             .filter(|(x, y)| art.pixels[(*y as usize * art.size as usize + *x as usize) * 4 + 3] > 0)

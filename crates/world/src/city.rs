@@ -30,7 +30,7 @@ impl World {
         let id = self.fresh_id();
         let style = self.nations[nation as usize].style;
         let cities = &self.cities;
-        let name = names::make(&mut self.rng, style, |s| cities.iter().any(|c| c.name == s));
+        let name = names::city(&mut self.rng, style, |s| cities.iter().any(|c| c.name == s));
         let n = &self.nations[nation as usize];
         self.cities.push(City {
             id,

@@ -477,6 +477,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.30.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9"
+
+[[package]]
 name = "gloo-net"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -533,6 +539,7 @@ name = "gw-game"
 version = "1.0.0"
 dependencies = [
  "console_error_panic_hook",
+ "glam",
  "glow",
  "gw-view",
  "gw-world",
@@ -550,6 +557,7 @@ version = "1.0.0"
 name = "gw-view"
 version = "1.0.0"
 dependencies = [
+ "glam",
  "gw-world",
 ]
 

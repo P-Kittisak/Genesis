@@ -521,7 +521,7 @@ impl World {
 
     pub(crate) fn blank_nation(&mut self, id: u32, style: u8, traits: Traits, parent: Option<u32>) -> Nation {
         let nations = &self.nations;
-        let name = names::make(&mut self.rng, style, |s| nations.iter().any(|n| n.name == s));
+        let name = names::realm(&mut self.rng, style, |s| nations.iter().any(|n| n.name == s));
         Nation {
             id,
             name,

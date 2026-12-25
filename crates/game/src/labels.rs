@@ -199,7 +199,10 @@ impl Labels {
             gl.bind_vertex_array(Some(self.vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.buffer));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&data), glow::DYNAMIC_DRAW);
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
             gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, data.len() as i32);
+            gl.disable(glow::BLEND);
         }
     }
 }

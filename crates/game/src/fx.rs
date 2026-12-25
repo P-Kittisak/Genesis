@@ -3,8 +3,11 @@
 #![allow(clippy::too_many_arguments)]
 
 use crate::gl::Quad;
-use gw_view::Camera;
+use crate::scene::Vent;
+use crate::stage::{Cast, Inst};
 use gw_view::art::{Art, Sprite};
+use gw_view::models::Kit;
+use gw_view::{Camera, Relief};
 use gw_world::rng::Rng;
 use gw_world::{Charm, FoeKind, Power, SeasonKind, World};
 use std::f32::consts::TAU;
@@ -81,7 +84,10 @@ struct Show {
 }
 
 struct Bolt {
-    points: Vec<(f32, f32, f32)>,
+    /// เส้นหักจากจุดหนึ่งไปอีกจุด (ระยะข้าง, ความสูง)
+    lines: Vec<[(f32, f32); 2]>,
+    x: f32,
+    y: f32,
     age: f32,
 }
 
@@ -132,18 +138,23 @@ impl Fx {
     pub fn cast(&mut self, power: Power, x: f32, y: f32) {
         self.shows.push(Show { power, x, y, age: 0.0, echo: false });
         if power == Power::Lightning {
-            let mut points = vec![(x, y, 0.0)];
-            let mut lean = 0.0;
-            for k in 1..26 {
-                lean += self.rng.between(-0.34, 0.34);
-                points.push((x + lean, y, k as f32 * 0.42));
-                if self.rng.chance(0.16) {
+            let mut lines = vec![];
+            let mut at = (0.0f32, 0.0f32);
+            for _ in 0..22 {
+                let next = (at.0 + self.rng.between(-0.30, 0.30), at.1 + self.rng.between(0.28, 0.5));
+                lines.push([at, next]);
+                if self.rng.chance(0.22) {
                     let side = if self.rng.chance(0.5) { 1.0 } else { -1.0 };
-                    let base = (x + lean, k as f32 * 0.42);
-                    points.extend((1..6).map(|b| (base.0 + side * b as f32 * 0.24, y, base.1 - b as f32 * 0.2)));
+                    let mut arm = next;
+                    for _ in 0..4 {
+                        let to = (arm.0 + side * self.rng.between(0.12, 0.34), arm.1 - self.rng.between(0.05, 0.3));
+                        lines.push([arm, to]);
+                        arm = to;
+                    }
                 }
+                at = next;
             }
-            self.bolts.push(Bolt { points, age: 0.0 });
+            self.bolts.push(Bolt { lines, x, y, age: 0.0 });
             self.shake = self.shake.max(0.25);
         }
     }
@@ -271,20 +282,23 @@ impl Fx {
         self.smokes(art, (x, y), 1.2, 26, [84, 76, 84], 1.4, 2.4);
     }
 
-    /// หิมะหรือกลีบดอกไม้โปรยทั่วจอ ขนาดบนจอเท่ากันทุกระยะซูม
-    pub fn weather(&mut self, art: &Art, cam: &Camera, kind: SeasonKind, ratio: f32, dt: f32) {
-        let (wide, tall) = (cam.width / cam.zoom, cam.height / cam.zoom);
+    /// หิมะหรือกลีบดอกไม้โปรยรอบกล้อง ขนาดบนจอใกล้เคียงกันทุกระยะซูม
+    pub fn weather(&mut self, art: &Art, cam: &Camera, kind: SeasonKind, dt: f32) {
         let snow = kind == SeasonKind::Winter;
-        let area = cam.width * cam.height / (ratio * ratio) / 1.0e6;
-        let px = 16.0 * ratio / cam.zoom * if snow { 1.7 } else { 1.9 };
-        for _ in 0..self.count(dt * area * if snow { 150.0 } else { 34.0 }) {
-            let (x, y) = (cam.x + self.rng.between(-0.6, 0.6) * wide, cam.y + self.rng.between(-0.6, 0.6) * tall);
-            let drift = self.rng.between(0.02, 0.07) * wide.min(tall);
-            let life = self.rng.between(2.0, 3.6);
-            let v = [drift * self.rng.between(-0.3, 1.0), drift * if snow { 1.7 } else { 0.9 }, 0.0];
-            let size = px * self.rng.between(0.7, if snow { 1.7 } else { 2.2 });
+        let dist = cam.dist().min(60.0);
+        let wide = (cam.width / cam.height).max(0.8);
+        let size = dist * if snow { 0.055 } else { 0.042 };
+        for _ in 0..self.count(dt * if snow { 260.0 } else { 46.0 }) {
+            let (a, b) = (self.rng.between(-0.75, 0.75) * dist * wide, self.rng.between(-0.7, 0.8) * dist);
+            let (r, s) = (cam.right(), cam.yaw.sin_cos());
+            let (x, y) = (cam.x + r.x * a + s.0 * b, cam.y + r.z * a + s.1 * b);
+            let high = self.rng.between(0.1, 0.62) * dist;
+            let v = [dist * self.rng.between(0.01, 0.05), dist * 0.01, -dist * if snow { 0.13 } else { 0.07 }];
+            let life = self.rng.between(2.0, 3.4);
             let sprite = if snow { art.flake } else { art.petal };
-            self.push(Mote::new(sprite, x, y, 0.0).fly(v, 0.0).life(life).size(size, 0.0).color([255; 3], 0.9));
+            let m = Mote::new(sprite, x, y, high).fly(v, 0.0).life(life);
+            let size = size * self.rng.between(0.6, 1.5);
+            self.push(m.size(size, 0.0).color([255; 3], 0.9));
         }
     }
 
@@ -296,7 +310,7 @@ impl Fx {
 
     /// แสงวาบอยู่กับที่
     fn flash(&mut self, art: &Art, x: f32, y: f32, size: f32, color: [u8; 3], life: f32) {
-        self.push(Mote::new(art.glow, x, y, 0.1).life(life).size(size, 0.0).color(color, 1.0).bright(true));
+        self.push(Mote::new(art.glow, x, y, 0.1).life(life).size(size * 0.72, 0.0).color(color, 0.8).bright(true));
     }
 
     /// กระจายออกรอบจุดแล้วตกลงพื้น
@@ -388,9 +402,9 @@ impl Fx {
     fn clouds(&mut self, art: &Art, (x, y): (f32, f32), r: f32, n: usize, color: [u8; 3], life: f32) {
         for k in 0..n {
             let (dx, dy) = self.inside(r);
-            let (high, size) = (self.rng.f32(), self.rng.between(1.2, 2.2));
-            let m = Mote::new(art.cloud[k % 2], x + dx - 1.0, y + dy * 0.8, 4.8 + high).fly([0.6, 0.0, 0.0], 0.0);
-            self.push(m.after(0.03 * k as f32).life(life).size(size, 0.1).color(color, 0.85));
+            let (high, size) = (self.rng.f32(), self.rng.between(0.8, 1.5));
+            let m = Mote::new(art.cloud[k % 2], x + dx - 1.0, y + dy, 3.4 + high * 0.8).fly([0.6, 0.0, 0.0], 0.0);
+            self.push(m.after(0.03 * k as f32).life(life).size(size, 0.1).color(color, 0.7));
         }
     }
 
@@ -421,8 +435,8 @@ impl Fx {
     /// ลำแสงจากฟ้าลงพื้น
     fn beam(&mut self, art: &Art, (x, y): (f32, f32), width: f32, color: [u8; 3], life: f32) {
         for k in 0..12 {
-            let m = Mote::new(art.glow, x, y, k as f32 * 0.8).life(life).size(width * (0.5 + k as f32 * 0.05), 0.0);
-            self.push(m.color(color, 0.42).bright(true));
+            let m = Mote::new(art.glow, x, y, k as f32 * 0.6).life(life).size(width * (0.34 + k as f32 * 0.03), 0.0);
+            self.push(m.color(color, 0.40).bright(true));
         }
     }
 
@@ -441,13 +455,13 @@ impl Fx {
                 }
                 for _ in 0..n(self, 760.0) {
                     let (dx, dy) = self.inside(r);
-                    let m = Mote::new(art.drop, x + dx + 0.6, y + dy, 5.0).fly([-0.8, 0.0, -11.0], 0.1);
-                    self.push(m.life(0.5).size(1.5, 0.0).color([224, 240, 255], 1.0));
+                    let m = Mote::new(art.drop, x + dx + 0.3, y + dy, 3.6).fly([-0.5, 0.0, -9.0], 0.1);
+                    self.push(m.life(0.4).size(1.5, 0.0).color([224, 240, 255], 1.0));
                 }
             }
             Power::Lightning => {
                 if first {
-                    self.flash(art, x, y, 6.0, [214, 226, 255], 0.35);
+                    self.flash(art, x, y, 2.4, [214, 226, 255], 0.35);
                     self.burst(art.spark, at, 40, 5.0, 0.8, [255, 240, 180], 0.7);
                 }
                 for _ in 0..n(self, 30.0) {
@@ -466,19 +480,19 @@ impl Fx {
             }
             Power::Storm => {
                 if first {
-                    self.clouds(art, at, r, 12, [120, 128, 148], 3.2);
+                    self.clouds(art, at, r, 7, [132, 140, 158], 3.2);
                 }
                 self.shake = self.shake.max(if live { 0.2 } else { 0.0 });
                 // ฝุ่นหมุนรอบแกน ยิ่งสูงยิ่งกว้าง และทั้งกรวยเดินวนไปด้วย
-                let (cx, cy) = (x + (s.age * 1.7).cos() * r * 0.4, y + (s.age * 1.7).sin() * r * 0.3);
+                let (cx, cy) = (x + (s.age * 1.7).cos() * r * 0.4, y + (s.age * 1.7).sin() * r * 0.4);
                 for _ in 0..n(self, 420.0) {
                     let (h, a) = (self.rng.f32(), self.rng.between(0.0, TAU));
                     let wide = 0.25 + h * h * 2.4;
                     let spin = 5.0 + 5.0 * (1.0 - h);
-                    let m = Mote::new(art.puff, cx + a.cos() * wide, cy + a.sin() * wide * 0.45, 0.1 + h * 5.0);
-                    let v = [-a.sin() * spin * wide.min(1.0), a.cos() * spin * wide.min(1.0) * 0.45, 0.8];
+                    let m = Mote::new(art.puff, cx + a.cos() * wide, cy + a.sin() * wide, 0.05 + h * 4.6);
+                    let v = [-a.sin() * spin * wide.min(1.0), a.cos() * spin * wide.min(1.0), 0.8];
                     let c = if self.rng.chance(0.5) { [168, 174, 188] } else { [122, 126, 140] };
-                    self.push(m.fly(v, 0.0).life(0.32).size(0.5 + h * 0.8, 0.0).color(c, 0.7));
+                    self.push(m.fly(v, 0.0).life(0.42).size(0.55 + h * 1.0, 0.1).color(c, 0.9));
                 }
             }
             Power::Tsunami => {
@@ -579,7 +593,7 @@ impl Fx {
                     for k in 0..90 {
                         let (a, h) = (k as f32 * 2.399_963, (k as f32 + 0.5) / 90.0);
                         let wide = (1.0 - h * h).sqrt() * 2.6;
-                        let m = Mote::new(art.star, x + a.cos() * wide, y + a.sin() * wide * 0.7, h * 2.6);
+                        let m = Mote::new(art.star, x + a.cos() * wide, y + a.sin() * wide, h * 2.2);
                         self.push(m.after(h * 0.5).life(1.3).size(0.55, 0.0).color([200, 226, 255], 1.0).bright(true));
                     }
                     self.flash(art, x, y, 2.6, GOLD, 1.5);
@@ -772,28 +786,45 @@ impl Fx {
     }
 
     /// ควันโรงงาน โรค คำสาป เกราะ และไฟในเมืองที่มองเห็น
-    pub fn ambient(&mut self, w: &World, cam: &Camera, dt: f32, art: &Art) {
-        let (x0, y0) = cam.to_world(0.0, 0.0);
-        let (x1, y1) = cam.to_world(cam.width, cam.height);
+    pub fn ambient(&mut self, w: &World, cam: &Camera, land: &Relief, vents: &[Vent], dt: f32, art: &Art) {
+        let css = cam.zoom / cam.ratio;
+        let near = |x: f32, y: f32, far: f32| (x - cam.x).hypot(y - cam.y) < far;
+        let reach = cam.dist() * 2.2 + 3.0;
         for c in &w.cities {
             let (x, y) = (c.x as f32 + 0.5, c.y as f32 + 0.5);
-            if x < x0 - 4.0 || x > x1 + 4.0 || y < y0 - 4.0 || y > y1 + 4.0 {
+            if !near(x, y, reach) {
                 continue;
             }
-            let age = w.nations[c.nation as usize].age;
             if c.plague > 0.1 && self.rng.chance(dt * 5.0 * c.plague) {
-                self.smokes(art, (x, y), 1.6, 1, [128, 166, 70], 1.3, 2.2);
+                self.smokes(art, (x, y), 1.6, 1, [128, 166, 70], 0.9, 2.2);
             }
-            if c.walls < 0.75 && self.rng.chance(dt * 7.0 * (1.0 - c.walls)) {
-                let (dx, dy) = self.inside(1.6);
+            if c.walls < 0.75 && self.rng.chance(dt * 9.0 * (1.0 - c.walls)) {
+                let (dx, dy) = self.inside(1.8);
                 self.fire(art, x + dx, y + dy);
             }
-            if cam.zoom > 15.0 {
-                let rate = if age == 6 { 2.6 } else { 0.5 };
-                if self.rng.chance(dt * rate) {
-                    let soot = if age == 6 { [92, 88, 92] } else { [206, 204, 204] };
-                    self.smokes(art, (x, y - 0.3), 1.5, 1, soot, if age == 6 { 0.8 } else { 0.4 }, 2.6);
+        }
+        if css > 14.0 {
+            for v in vents.iter().filter(|v| near(v.x, v.y, reach.min(26.0))) {
+                let rate = [7.0, 1.8, 8.0][v.kind as usize];
+                if !self.rng.chance(dt * rate) {
+                    continue;
                 }
+                let high = v.high - land.ground(v.x, v.y);
+                let drift = [self.rng.between(0.06, 0.16), self.rng.between(-0.05, 0.03)];
+                if v.kind == 0 {
+                    let k = self.rng.range(0, 3) as usize;
+                    let m = Mote::new(art.flame[k], v.x, v.y, high + 0.03).fly([0.0, 0.0, 0.10], 0.0);
+                    self.push(m.life(0.45).size(0.26, -0.12).color([255; 3], 0.9).bright(true));
+                    if self.rng.chance(0.3) {
+                        let m = Mote::new(art.puff, v.x, v.y, high + 0.1).fly([drift[0], drift[1], 0.22], 0.0);
+                        self.push(m.life(2.4).size(0.08, 0.26).color([190, 186, 182], 0.4));
+                    }
+                    continue;
+                }
+                let soot = if v.kind == 2 { [112, 104, 106] } else { [206, 202, 198] };
+                let (size, grow, life) = if v.kind == 2 { (0.13, 0.75, 4.4) } else { (0.06, 0.24, 2.8) };
+                let m = Mote::new(art.puff, v.x, v.y, high).fly([drift[0], drift[1], 0.26], 0.0).life(life);
+                self.push(m.size(size, grow).color(soot, if v.kind == 2 { 0.46 } else { 0.40 }));
             }
         }
         for s in &w.spells {
@@ -827,57 +858,69 @@ impl Fx {
         }
     }
 
-    pub fn draw(&self, art: &Art, cam: &Camera, over: &mut Vec<Quad>, bright: &mut Vec<Quad>) {
-        self.draw_eclipse(art, cam, over, bright);
+    /// ฟ้ามืดแค่ไหนตอนนี้ 0..1
+    pub fn eclipse(&self) -> f32 {
+        let show = self.shows.iter().find(|s| s.power == Power::Eclipse);
+        show.map_or(0.0, |s| ((s.age * 1.2).min(1.0) * ((ECLIPSE - s.age) * 0.8).min(1.0)).max(0.0))
+    }
+
+    /// แสงวาบทั้งจอจากฟ้าผ่า
+    pub fn flashing(&self) -> f32 {
+        self.bolts.iter().map(|b| (1.0 - b.age / 0.12).max(0.0) * 0.22).fold(0.0, f32::max)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &self,
+        (kit, art): (&Kit, &Art),
+        cam: &Camera,
+        land: &Relief,
+        out: &mut Cast,
+        over: &mut Vec<Quad>,
+        bright: &mut Vec<Quad>,
+    ) {
         for m in self.motes.iter().filter(|m| m.age >= 0.0) {
             let f = m.age / m.life;
             let fade = (f * 8.0).min(1.0) * (1.0 - f).min(0.4) / 0.4;
             let q = Quad::new(m.sprite, m.x, m.y).lift(m.z).scale((m.size + m.grow * f).max(0.02));
-            let soft = m.sprite == art.puff || m.sprite == art.glow;
-            let q = q.tint(m.color).alpha(m.alpha * fade).centered().sway(soft as u8 as f32);
+            let q = q.tint(m.color).alpha(m.alpha * fade).centered();
+            // ควันแต่ละก้อนหมุนช้าๆ คนละทาง
+            let q = if m.sprite == art.puff { q.lean(m.x * 17.0 + m.life * 9.0 + m.age * 0.5) } else { q };
             if m.bright { bright.push(q) } else { over.push(q) }
         }
+        // ไกลอยู่หลัง ใกล้อยู่หน้า
+        let eye = cam.eye();
+        let away = |q: &Quad| (q.x - eye.x).powi(2) + (q.y - eye.z).powi(2);
+        over.sort_by(|a, b| away(b).total_cmp(&away(a)));
+        let side = cam.right();
         for b in self.bolts.iter() {
             let flicker = if (b.age * 40.0) as i32 % 3 == 1 { 0.35 } else { 1.0 };
             let a = (1.0 - b.age / 0.34) * flicker;
-            for &(x, y, z) in &b.points {
-                let q = Quad::new(art.puff, x, y).lift(z).centered();
-                bright.push(q.sway(1.0).tint([130, 160, 255]).alpha(a * 0.6));
-                over.push(Quad::new(art.spark, x, y).lift(z).centered().scale(1.5).alpha(a));
-                over.push(Quad::new(art.spark, x, y).lift(z + 0.2).centered().scale(1.2).alpha(a));
+            for [p, q] in &b.lines {
+                for k in 0..6 {
+                    let f = k as f32 / 6.0;
+                    let (s, z) = (p.0 + (q.0 - p.0) * f, p.1 + (q.1 - p.1) * f);
+                    let (x, y) = (b.x + side.x * s, b.y + side.z * s);
+                    let dot = |sprite, size: f32| Quad::new(sprite, x, y).lift(z).centered().scale(size);
+                    bright.push(dot(art.glow, 0.16).tint([120, 150, 255]).alpha(a * 0.5));
+                    bright.push(dot(art.spark, 0.9).tint([236, 242, 255]).alpha(a));
+                }
             }
         }
         for s in self.shows.iter().filter(|s| s.power == Power::Meteor && s.age < METEOR_FALL) {
             let f = s.age / METEOR_FALL;
-            let q = Quad::new(art.meteor, s.x + (1.0 - f) * 9.0, s.y).lift((1.0 - f) * 17.0).centered();
-            over.push(q.scale(1.8));
+            let (x, high) = (s.x + (1.0 - f) * 9.0, (1.0 - f) * 17.0 + 0.3);
+            out.push(kit.meteor, Inst::new(x, land.ground(s.x, s.y) + high, s.y, 1.5).yaw(s.age * 3.0));
+            let q = Quad::new(art.glow, x, s.y).lift(high + land.ground(s.x, s.y) - land.ground(x, s.y)).centered();
+            bright.push(q.scale(1.5).tint([255, 150, 60]));
         }
         for l in &self.launches {
             let z = rocket_height(l.age);
-            over.push(Quad::new(art.rocket, l.x, l.y).lift(z).scale(1.1).tint(l.color));
+            out.push(kit.rocket, Inst::new(l.x, land.ground(l.x, l.y) + z, l.y, 1.25).tint(l.color));
             if l.age > 0.6 {
-                let q = Quad::new(art.glow, l.x, l.y).lift(z).centered().sway(1.0);
-                bright.push(q.scale(0.9).tint([255, 190, 110]));
+                let q = Quad::new(art.glow, l.x, l.y).lift(z).centered();
+                bright.push(q.scale(0.5).tint([255, 170, 80]));
             }
-        }
-    }
-
-    /// ฟ้ามืดทั้งจอ มีดวงตะวันที่ถูกบังลอยอยู่ด้านบน
-    fn draw_eclipse(&self, art: &Art, cam: &Camera, over: &mut Vec<Quad>, bright: &mut Vec<Quad>) {
-        let Some(s) = self.shows.iter().find(|s| s.power == Power::Eclipse) else { return };
-        let f = ((s.age * 1.2).min(1.0) * ((ECLIPSE - s.age) * 0.8).min(1.0)).max(0.0);
-        let (wide, tall) = (cam.width / cam.zoom, cam.height / cam.zoom);
-        // ภาพวงกลมกลางทึบ ขยายจนส่วนกลางคลุมทั้งจอ
-        let shade = Quad::new(art.puff, cam.x, cam.y).centered().scale(12.0 * wide.max(tall)).sway(1.0);
-        over.push(shade.tint([8, 6, 22]).alpha(0.72 * f));
-        let (sx, sy) = (cam.x, cam.y - tall * 0.24);
-        let size = wide.min(tall) * 0.1;
-        over.push(Quad::new(art.puff, sx, sy).centered().scale(size).sway(1.0).tint([4, 3, 10]).alpha(f));
-        for k in 0..40 {
-            let a = k as f32 / 40.0 * TAU;
-            let flare = 1.0 + 0.25 * (s.age * 3.0 + a * 5.0).sin();
-            let q = Quad::new(art.glow, sx + a.cos() * size * 0.5, sy + a.sin() * size * 0.5).centered().sway(1.0);
-            bright.push(q.scale(size * 0.13 * flare).tint([255, 196, 110]).alpha(f * 0.6));
         }
     }
 }

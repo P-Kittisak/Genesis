@@ -108,7 +108,8 @@ fn lightning_breaks_armies_and_burns_forest() {
 #[test]
 fn plague_infects_and_spreads() {
     let mut spread = 0;
-    for seed in 0..6 {
+    // วัดจาก 60 โลกแล้วลามราว 8 ใน 10 ใช้จำนวนน้อยไปผลจะขึ้นกับโชคของเลขโลก
+    for seed in 0..16 {
         let mut w = World::new(seed);
         (0..300).for_each(|_| w.step());
         w.devotion = 1000.0;
@@ -124,7 +125,7 @@ fn plague_infects_and_spreads() {
         spread += (sick.len() > 1) as i32;
         assert_eq!(w.check(), Ok(()));
     }
-    assert!(spread >= 5, "ลามแค่ {spread}/6 โลก");
+    assert!(spread >= 10, "ลามแค่ {spread}/16 โลก");
 }
 
 #[test]

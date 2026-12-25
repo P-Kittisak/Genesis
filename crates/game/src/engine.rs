@@ -1,18 +1,18 @@
 //! ตัวเกม: เวลา การวาด และคำสั่งจากผู้เล่น
 
 use crate::fx::{Fx, METEOR_FALL};
-use crate::gl::{self, Batch, Gl, Quad};
+use crate::gl::{Batch, Gl, Quad};
 use crate::hand::Hand;
 use crate::labels::{Label, Labels, Style};
 use crate::scene::Scene;
 use crate::sound::{self, Cue, Mood, Place};
+use crate::stage::{Air, Cast, Crowd, Frustum, Grade, Ground, Inst, Stage};
 use crate::store;
-use crate::terrain::Terrain;
-use glow::HasContext;
+use glam::Vec3;
 use gw_view::folk;
 use gw_view::narrator::{Owl, Topic};
 use gw_view::town;
-use gw_view::{Camera, Pace};
+use gw_view::{Camera, Pace, Relief};
 use gw_world::map::{H, W};
 use gw_world::{
     CastError, City, End, EventKind, FoeKind, Planet, Power, Reply, SeasonKind, Signal, Stance, Task, Tone, World,
@@ -96,20 +96,29 @@ pub struct Game {
     lost: bool,
     canvas: HtmlCanvasElement,
     gl: Gl,
-    terrain: Terrain,
-    program: glow::Program,
-    uniforms: [Option<glow::UniformLocation>; 4],
-    atlas: glow::Texture,
+    stage: Stage,
+    relief: Relief,
     scene: Scene,
     fx: Fx,
     labels: Labels,
-    nature: Batch,
-    towns: Batch,
-    shadows: Batch,
-    movers: Batch,
+    /// บ้านเมืองกับธรรมชาติ และสิ่งที่ขยับ
+    fixed: (Cast, Crowd),
+    moving: (Cast, Crowd),
+    flat: Vec<Inst>,
     over: Batch,
     bright: Batch,
-    scratch: [Vec<Quad>; 3],
+    quads: [Vec<Quad>; 2],
+    /// มุมกล้องตอนเลือกของที่มองเห็นครั้งล่าสุด
+    framed: Option<[f32; 7]>,
+}
+
+/// มือถือวาดน้อยลงให้ลื่นและไม่ร้อน
+fn grade() -> Grade {
+    let phone = web_sys::window().is_some_and(|w| {
+        let side = |v: Result<wasm_bindgen::JsValue, _>| v.ok().and_then(|v| v.as_f64()).unwrap_or(2000.0);
+        side(w.inner_width()).min(side(w.inner_height())) < 560.0
+    });
+    if phone { Grade { samples: 2, shadow: 1024, grass: 84 } } else { Grade { samples: 4, shadow: 2048, grass: 150 } }
 }
 
 fn voice(kind: FoeKind) -> Cue {
@@ -235,25 +244,9 @@ impl Game {
             .flatten()
             .ok_or("เบราว์เซอร์นี้เปิด WebGL2 ไม่ได้ ลองเปิดการเร่งด้วยฮาร์ดแวร์ หรือใช้ Chrome, Edge, Firefox รุ่นใหม่")?;
         let gl: Gl = Rc::new(glow::Context::from_webgl2_context(raw.unchecked_into()));
-        let program = gl::program(&gl, gl::SPRITE_VERTEX, gl::SPRITE_FRAGMENT)?;
-        let scene = Scene::new();
-        let atlas = gl::texture(&gl)?;
-        let uniforms = unsafe {
-            let size = scene.art.size as i32;
-            let data = glow::PixelUnpackData::Slice(Some(&scene.art.pixels));
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA8 as i32,
-                size,
-                size,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                data,
-            );
-            ["u_cam", "u_time", "u_mode", "u_grow"].map(|n| gl.get_uniform_location(program, n))
-        };
+        let stage = Stage::new(&gl, grade())?;
+        let kinds = stage.kit.meshes.len();
+        let crowd = || Ok::<_, String>((Cast::new(kinds), Crowd::new(&gl)?));
         let batch = || Batch::new(&gl);
         let mut game = Game {
             world: World::new((js_sys::Math::random() * 1e9) as u64),
@@ -292,20 +285,18 @@ impl Game {
             save_clock: 0.0,
             pace: Pace::default(),
             lost: false,
-            terrain: Terrain::new(&gl)?,
-            program,
-            uniforms,
-            atlas,
-            scene,
+            stage,
+            relief: Relief::default(),
+            scene: Scene::new(),
             fx: Fx::new(),
             labels: Labels::new(&gl)?,
-            nature: batch()?,
-            towns: batch()?,
-            shadows: batch()?,
-            movers: batch()?,
+            fixed: crowd()?,
+            moving: crowd()?,
+            flat: vec![],
             over: batch()?,
             bright: batch()?,
-            scratch: Default::default(),
+            quads: Default::default(),
+            framed: None,
             canvas,
             gl,
         };
@@ -328,14 +319,17 @@ impl Game {
         self.drop_all();
         self.falling.clear();
         self.fx.clear();
-        self.terrain.forget();
+        self.stage.forget();
+        self.relief.forget();
+        self.framed = None;
+        (self.cam.yaw, self.cam.tilt) = (0.0, 0.0);
         self.scene.forget();
         self.labels.forget();
         self.seen_event = self.world.tally.iter().sum();
         self.burnt = self.world.beasts.iter().map(|b| b.last).collect();
         let home = self.world.cities.iter().max_by(|a, b| a.pop.total_cmp(&b.pop)).map(|c| (c.x, c.y));
         if let Some((x, y)) = home {
-            self.cam.look_at(x as f32 + 0.5, y as f32 + 0.5, 30.0 * self.ratio());
+            self.cam.look_at(x as f32 + 0.5, y as f32 + 0.5, 78.0 * self.ratio());
         }
     }
 
@@ -377,10 +371,11 @@ impl Game {
         self.resize();
         self.advance(dt);
         self.glide(dt);
-        self.fx.update(dt, &self.scene.art);
-        self.fx.ambient(&self.world, &self.cam, if self.paused() { 0.0 } else { dt }, &self.scene.art);
+        self.cam.ride(&self.relief, dt);
+        self.fx.update(dt, &self.stage.art);
+        self.fx.ambient(&self.world, &self.cam, &self.relief, &self.scene.vents, dt, &self.stage.art);
         if let Some(kind) = self.world.season() {
-            self.fx.weather(&self.scene.art, &self.cam, kind, self.ratio(), dt);
+            self.fx.weather(&self.stage.art, &self.cam, kind, dt);
         }
         self.draw(dt);
         if self.slot.is_some() && !self.paused() {
@@ -395,10 +390,10 @@ impl Game {
         let ratio = self.ratio();
         let w = (self.canvas.client_width() as f32 * ratio).round().max(1.0);
         let h = (self.canvas.client_height() as f32 * ratio).round().max(1.0);
-        if w != self.cam.width || h != self.cam.height {
+        if w != self.cam.width || h != self.cam.height || ratio != self.cam.ratio {
             self.canvas.set_width(w as u32);
             self.canvas.set_height(h as u32);
-            self.cam.resize(w, h);
+            self.cam.resize(w, h, ratio);
         }
     }
 
@@ -407,7 +402,7 @@ impl Game {
             self.falling[k].left -= dt;
             if self.falling[k].left <= 0.0 {
                 let f = self.falling.remove(k);
-                self.fx.impact(&self.scene.art, f.x, f.y);
+                self.fx.impact(&self.stage.art, f.x, f.y);
                 sound::cue(Cue::Impact);
                 self.strike(Power::Meteor, f.x, f.y);
             }
@@ -449,7 +444,7 @@ impl Game {
                         let color = n.and_then(|n| self.world.nation(n)).map_or([255; 3], |n| n.color);
                         self.fx.launch(x, y, color);
                         if playing {
-                            self.fx.fireworks(&self.scene.art, x, y, 9);
+                            self.fx.fireworks(&self.stage.art, x, y, 9);
                             sound::cue(Cue::Star);
                             self.speak(Topic::Star);
                         }
@@ -457,7 +452,7 @@ impl Game {
                     EventKind::Age if playing && weight == 3 => {
                         sound::cue(Cue::Age);
                         sound::cue(Cue::Firework);
-                        self.fx.fireworks(&self.scene.art, x, y, 6);
+                        self.fx.fireworks(&self.stage.art, x, y, 6);
                         self.speak(Topic::Age(self.world.age()));
                     }
                     // เดินเวลาเร็วแล้วสงครามเกิดถี่ จะกลายเป็นเสียงรบกวน
@@ -500,9 +495,9 @@ impl Game {
 
     pub(crate) fn touchdown(&mut self, x: f32, y: f32, wet: bool, hot: bool, hard: bool) {
         if wet {
-            self.fx.splash(&self.scene.art, x, y, hot);
+            self.fx.splash(&self.stage.art, x, y, hot);
         } else {
-            self.fx.thud(&self.scene.art, x, y, hard);
+            self.fx.thud(&self.stage.art, x, y, hard);
         }
     }
 
@@ -597,14 +592,14 @@ impl Game {
                 }
                 Signal::Kept(text, x, y) => {
                     sound::cue(Cue::Kept);
-                    self.fx.hearts(&self.scene.art, x, y, 26, 0.0);
+                    self.fx.hearts(&self.stage.art, x, y, 26, 0.0);
                     self.fx.cast(Power::Bless, x, y);
                     self.cheer = Some(text);
                     self.speak(Topic::Kept);
                 }
                 Signal::Broken(text, x, y) => {
                     sound::cue(Cue::Broken);
-                    self.fx.thud(&self.scene.art, x, y, false);
+                    self.fx.thud(&self.stage.art, x, y, false);
                     self.notice = Some(text);
                     self.speak(Topic::Broken);
                 }
@@ -612,14 +607,14 @@ impl Game {
                     if self.speed <= 3 || self.in_view(x, y) {
                         sound::cue(voice(kind));
                     }
-                    self.fx.thud(&self.scene.art, x, y, kind == FoeKind::Vine);
+                    self.fx.thud(&self.stage.art, x, y, kind == FoeKind::Vine);
                     self.speak(Topic::Foe(kind));
                 }
                 Signal::FoeBit(kind, x, y) => {
                     if self.in_view(x, y) && self.speed <= 2 {
                         sound::cue(voice(kind));
                     }
-                    self.fx.thud(&self.scene.art, x, y, false);
+                    self.fx.thud(&self.stage.art, x, y, false);
                 }
                 Signal::FoeDied(kind, x, y) => {
                     let color = match kind {
@@ -627,7 +622,7 @@ impl Game {
                         FoeKind::Vine => [196, 110, 220],
                         FoeKind::Saucer => [130, 255, 200],
                     };
-                    self.fx.crash(&self.scene.art, x, y, color);
+                    self.fx.crash(&self.stage.art, x, y, color);
                     sound::cue(Cue::Slain);
                     self.speak(Topic::Slain(kind));
                 }
@@ -682,7 +677,7 @@ impl Game {
     pub fn resume_story(&mut self) {
         self.still = false;
         let Some(r) = self.reply.take() else { return };
-        let art = &self.scene.art;
+        let art = &self.stage.art;
         match r.tone {
             Tone::Kind => {
                 self.fx.hearts(art, r.at.0, r.at.1, 16, 0.5);
@@ -741,13 +736,14 @@ impl Game {
             // เมนู: กล้องลอยช้าๆ เหนือโลก
             let a = self.time * 0.05;
             self.cam.pan(-a.cos() * dt * 14.0 * self.ratio(), -(a * 1.7).sin() * dt * 9.0 * self.ratio());
+            self.cam.turn(dt * 0.02, 0.0);
         }
         if self.follow {
             match self.pick {
                 Some(Pick::Person(city, k)) if !self.holding() => {
                     let at = self.world.city(city).and_then(|c| self.scene.stroll(&self.world, c, k, self.time));
                     if let Some(s) = at {
-                        self.glide = Some((s.x, s.y - 0.3, self.cam.zoom.max(54.0 * self.ratio())));
+                        self.glide = Some((s.x, s.y, self.cam.zoom.max(480.0 * self.ratio())));
                     }
                 }
                 _ => self.follow = false,
@@ -775,7 +771,7 @@ impl Game {
 
     /// พากล้องไปที่จุดหนึ่ง
     pub fn fly_to(&mut self, x: f32, y: f32) {
-        let zoom = self.cam.zoom.max(26.0 * self.ratio());
+        let zoom = self.cam.zoom.max(64.0 * self.ratio());
         self.glide = Some((x, y, zoom));
     }
 
@@ -791,7 +787,16 @@ impl Game {
         self.owl.stir();
         let r = self.ratio();
         let (x, y) = at.map_or((self.cam.width / 2.0, self.cam.height / 2.0), |p| (p.0 * r, p.1 * r));
-        self.cam.zoom_at(x, y, factor);
+        self.cam.zoom_at(&self.relief, x, y, factor);
+    }
+
+    /// หมุนและเอียงกล้อง หน่วยเรเดียน
+    pub fn turn(&mut self, yaw: f32, tilt: f32) {
+        self.owl.stir();
+        self.cam.turn(yaw, tilt);
+    }
+    pub fn face_north(&mut self) {
+        (self.cam.yaw, self.cam.tilt) = (0.0, 0.0);
     }
 
     pub fn hover(&mut self, at: Option<(f32, f32)>) {
@@ -803,8 +808,10 @@ impl Game {
     }
 
     fn in_view(&self, x: f32, y: f32) -> bool {
-        let (sx, sy) = self.cam.to_screen(x, y);
-        (0.0..self.cam.width).contains(&sx) && (0.0..self.cam.height).contains(&sy)
+        let p = Vec3::new(x, self.relief.ground(x, y), y);
+        self.cam.project(p).is_some_and(|(sx, sy, _)| {
+            (0.0..self.cam.width).contains(&sx) && (0.0..self.cam.height).contains(&sy) && self.cam.sees(p)
+        })
     }
 
     /// เลือกพลังลำดับที่ `k` ของหมวดที่เปิดอยู่ เลือกซ้ำคือเลิกใช้
@@ -840,7 +847,7 @@ impl Game {
 
     pub(crate) fn world_at(&self, x: f32, y: f32) -> (f32, f32) {
         let r = self.ratio();
-        self.cam.to_world(x * r, y * r)
+        self.cam.to_world(&self.relief, x * r, y * r)
     }
 
     /// คลิกที่จุดบนจอ: ใช้พลังที่เลือกไว้ หรือเลือกเมือง
@@ -848,11 +855,12 @@ impl Game {
         let (x, y) = self.world_at(sx, sy);
         self.owl.stir();
         let Some(power) = self.power else {
-            if let Some(id) = self.scene.letter_at(&self.world, self.cam.zoom, x, y) {
+            let r = self.ratio();
+            if let Some(id) = self.scene.letter_at(&self.world, &self.cam, &self.relief, sx * r, sy * r) {
                 self.open = Some(id);
                 return;
             }
-            self.pick = self.find(x, y);
+            self.pick = self.find((sx, sy), (x, y));
             self.follow = false;
             if matches!(self.pick, Some(Pick::Person(..))) {
                 self.speak(Topic::Peek);
@@ -890,7 +898,7 @@ impl Game {
     fn show(&mut self, power: Power, before: Before, x: f32, y: f32) {
         use Power::*;
         let w = &self.world;
-        let art = &self.scene.art;
+        let art = &self.stage.art;
         let far = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1);
         let (x, y) = before.city.map_or((x, y), |c| c.1);
         self.fx.cast(power, x, y);
@@ -957,16 +965,17 @@ impl Game {
     }
 
     /// ชาวเมืองใต้จุดนี้ ต้องซูมใกล้พอจะเห็นตัว
-    pub(crate) fn person_at(&self, x: f32, y: f32, reach: f32) -> Option<(u32, i32)> {
-        let zoom = self.cam.zoom / self.ratio();
-        if zoom < 18.0 || self.cam.zoom <= 15.0 {
+    pub(crate) fn person_at(&self, sx: f32, sy: f32, reach: f32) -> Option<(u32, i32)> {
+        let r = self.ratio();
+        if self.cam.zoom / r < 30.0 {
             return None;
         }
-        self.scene.walker_at(&self.world, x, y, (reach / zoom).min(0.9), self.time)
+        let near = self.world_at(sx, sy);
+        self.scene.walker_at(&self.world, &self.cam, &self.relief, (sx * r, sy * r), near, reach, self.time)
     }
 
-    fn find(&self, x: f32, y: f32) -> Option<Pick> {
-        if let Some((city, k)) = self.person_at(x, y, 15.0) {
+    fn find(&self, spot: (f32, f32), (x, y): (f32, f32)) -> Option<Pick> {
+        if let Some((city, k)) = self.person_at(spot.0, spot.1, 17.0) {
             return Some(Pick::Person(city, k));
         }
         let reach = (18.0 * self.ratio() / self.cam.zoom).max(1.8);
@@ -985,51 +994,70 @@ impl Game {
     }
 
     fn draw(&mut self, dt: f32) {
+        let mut stale = false;
         // บ้านเมืองเปลี่ยนช้า สร้างรายการใหม่ไม่กี่ครั้งต่อวินาทีก็พอ
         self.town_clock -= dt;
         if self.town_clock <= 0.0 {
             self.town_clock = 0.4;
-            self.terrain.sync(&self.gl, &self.world);
-            let [a, b, _] = &mut self.scratch;
-            self.scene.towns(&self.world, a, b);
-            self.towns.upload(&self.gl, a);
-            self.shadows.upload(&self.gl, b);
-            self.scene.nature(&self.world, a);
-            self.nature.upload(&self.gl, a);
+            stale = true;
+            let reshaped = self.relief.sync(&self.world.map);
+            self.stage.sync(&self.gl, &self.world, &self.relief, reshaped);
+            self.scene.build_towns(&self.world, &self.relief, &self.stage.kit);
+            self.scene.build_wild(&self.world, &self.relief, &self.stage.kit, reshaped);
+            if reshaped {
+                self.cam.ride(&self.relief, 0.0);
+            }
+        } else {
+            self.scene.build_wild(&self.world, &self.relief, &self.stage.kit, false);
         }
-        let [mut movers, mut over, mut bright] = std::mem::take(&mut self.scratch);
-        let (movers, over, bright) = (&mut movers, &mut over, &mut bright);
-        movers.clear();
+        let cam = self.cam;
+        let sight = Frustum::new(&cam, &cam.matrix());
+        let view = [cam.x, cam.y, cam.zoom, cam.yaw, cam.pitch(), cam.width, cam.floor];
+        let focus = match (self.pick, self.dangling()) {
+            (_, Some((x, y, _))) => Some((x, y, 0.5)),
+            (Some(Pick::Person(id, k)), _) => {
+                let c = self.world.city(id);
+                c.and_then(|c| self.scene.stroll(&self.world, c, k, self.time)).map(|s| (s.x, s.y, 0.0))
+            }
+            _ => None,
+        };
+        let focus =
+            focus.map(|(x, y, clear)| (Vec3::new(x, self.relief.ground(x, y) + 0.08 - cam.drop(x, y), y), clear));
+        if stale || focus.is_some() || self.framed != Some(view) {
+            self.framed = Some(view);
+            let wolves = self.world.life.foes.iter().filter(|f| f.kind == FoeKind::Wolves);
+            let lost = self.world.life.deeds.iter().filter(|d| d.task == Task::Carry).map(|d| d.spot);
+            let glades: Vec<_> = wolves.map(|f| (f.x, f.y)).chain(lost).collect();
+            self.scene.gather(&cam, &sight, &self.relief, focus, &glades, &mut self.fixed.0);
+            self.fixed.1.upload(&self.gl, &self.fixed.0, &mut self.flat);
+        }
+        let [mut over, mut bright] = std::mem::take(&mut self.quads);
         over.clear();
         bright.clear();
+        self.moving.0.clear();
         let part = self.owed.clamp(0.0, 1.0);
-        let lifted = self.lifted();
-        self.scene.people(&self.world, &self.cam, self.time, part, lifted, movers, over);
-        let held = self.dangling();
-        let near = self.cam.zoom / self.ratio();
-        if let Some((what, x, y, high)) = self.flying() {
-            self.scene.carried(&self.world, what, (x, y), (0.0, Some(high)), self.time, near, over);
+        let (lifted, held, flying) = (self.lifted(), self.dangling(), self.flying());
+        let (land, tools, out) = (&self.relief, (&self.stage.kit, &self.stage.art), &mut self.moving.0);
+        self.fx.draw(tools, &cam, land, out, &mut over, &mut bright);
+        self.scene.movers(&self.world, &cam, &sight, land, tools, self.time, part, lifted, out, &mut over, &mut bright);
+        if let Some((what, x, y, high)) = flying {
+            let hang = (0.0, Some(high));
+            self.scene.carried(&self.world, what, (x, y), hang, self.time, &cam, land, tools, out, &mut bright);
         }
         if let (Some(what), Some((x, y, swing))) = (lifted, held) {
-            self.scene.carried(&self.world, what, (x, y), (swing, None), self.time, near, over);
+            let hang = (swing, None);
+            self.scene.carried(&self.world, what, (x, y), hang, self.time, &cam, land, tools, out, &mut bright);
         }
-        self.fx.draw(&self.scene.art, &self.cam, over, bright);
-        self.movers.upload(&self.gl, movers);
-        self.over.upload(&self.gl, over);
-        self.bright.upload(&self.gl, bright);
-        self.scratch = [movers, over, bright].map(std::mem::take);
+        self.moving.1.upload(&self.gl, &self.moving.0, &mut self.flat);
+        self.over.upload(&self.gl, &over);
+        self.bright.upload(&self.gl, &bright);
+        self.quads = [over, bright];
 
-        let mut cam = self.cam;
-        if self.fx.shake > 0.0 {
-            let a = self.fx.shake.powi(2) * 0.35;
-            cam.x += (self.time * 71.0).sin() * a;
-            cam.y += (self.time * 57.0).cos() * a;
-        }
         let brush = match (self.power, self.pointer) {
             _ if held.is_some() => {
                 let (x, y, _) = held.unwrap_or_default();
                 let i = self.world.map.idx(x.floor() as i32, y.floor() as i32);
-                [x, y + 0.5, 0.8, if i.is_some_and(|i| self.world.map.is_land(i)) { 1.0 } else { 2.0 }]
+                [x, y, 0.35, if i.is_some_and(|i| self.world.map.is_land(i)) { 1.0 } else { 2.0 }]
             }
             (Some(p), Some((sx, sy))) if !p.worldwide() => {
                 let (x, y) = self.world_at(sx, sy);
@@ -1037,60 +1065,31 @@ impl Game {
             }
             _ => match self.pick {
                 Some(Pick::City(id)) => {
-                    self.world.city(id).map_or([0.0; 4], |c| [c.x as f32 + 0.5, c.y as f32 + 0.5, 3.0, 1.0])
+                    self.world.city(id).map_or([0.0; 4], |c| [c.x as f32 + 0.5, c.y as f32 + 0.5, 3.4, 1.0])
                 }
                 Some(Pick::Person(id, k)) => self
                     .world
                     .city(id)
                     .and_then(|c| self.scene.stroll(&self.world, c, k, self.time))
-                    .map_or([0.0; 4], |s| [s.x, s.y, 0.55, 1.0]),
+                    .map_or([0.0; 4], |s| [s.x, s.y, 0.13, 1.0]),
                 _ => [0.0; 4],
             },
         };
-        let gl = &self.gl;
         let zoom = cam.zoom / self.ratio();
-        unsafe {
-            gl.viewport(0, 0, cam.width as i32, cam.height as i32);
-            gl.disable(glow::BLEND);
-            gl.disable(glow::DEPTH_TEST);
-            gl.depth_mask(true);
-            gl.clear(glow::DEPTH_BUFFER_BIT);
-            self.terrain.draw(gl, &cam, self.time, brush, self.borders, self.sky);
-
-            gl.use_program(Some(self.program));
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas));
-            let [u_cam, u_time, u_mode, u_grow] = &self.uniforms;
-            gl.uniform_4_f32(u_cam.as_ref(), cam.x, cam.y, 2.0 * cam.zoom / cam.width, -2.0 * cam.zoom / cam.height);
-            gl.uniform_1_f32(u_time.as_ref(), self.time);
-            let grow = (13.0 / zoom).clamp(1.0, 1.9);
-            let mode = |m: i32, g: f32| {
-                gl.uniform_1_i32(u_mode.as_ref(), m);
-                gl.uniform_1_f32(u_grow.as_ref(), g);
-            };
-            gl.enable(glow::BLEND);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
-            mode(1, grow);
-            self.shadows.draw(gl);
-
-            gl.disable(glow::BLEND);
-            gl.enable(glow::DEPTH_TEST);
-            gl.depth_func(glow::LEQUAL);
-            mode(0, grow);
-            self.towns.draw(gl);
-            mode(0, 1.0);
-            self.nature.draw(gl);
-            self.movers.draw(gl);
-
-            gl.disable(glow::DEPTH_TEST);
-            gl.enable(glow::BLEND);
-            mode(1, 1.0);
-            self.over.draw(gl);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE);
-            self.bright.draw(gl);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+        let a = self.fx.shake.powi(2) * 0.018;
+        let air = Air {
+            time: self.time,
+            season: self.sky,
+            eclipse: self.fx.eclipse(),
+            flash: self.fx.flashing(),
+            shake: ((self.time * 71.0).sin() * a, (self.time * 57.0).cos() * a),
+        };
+        let ground = Ground { brush, borders: self.borders };
+        let crowds = [&self.fixed.1, &self.moving.1];
+        if let Err(e) = self.stage.draw(&self.gl, &cam, &air, &ground, crowds, [&self.over, &self.bright]) {
+            self.notice = Some(format!("วาดภาพไม่ได้: {e}"));
         }
-        self.drawn = self.nature.len + self.towns.len + self.movers.len + self.over.len + self.bright.len;
+        self.drawn = self.fixed.1.count + self.moving.1.count + self.over.len + self.bright.len;
         if self.slot.is_some() {
             self.draw_labels(&cam, zoom);
         }
@@ -1112,7 +1111,9 @@ impl Game {
                     total += 1.0;
                 }
                 if total > 0.0 {
-                    let (sx, sy) = cam.to_screen(x / total, y / total);
+                    let (x, y) = (x / total, y / total);
+                    let p = Vec3::new(x, self.relief.ground(x, y) + 0.5, y);
+                    let Some((sx, sy, _)) = cam.project(p).filter(|_| cam.sees(p)) else { continue };
                     let color = n.color.map(|v| 255 - (255 - v) / 3);
                     list.push(Label { text: n.name.clone(), style: Style::Nation, x: sx, y: sy, color, alpha: far });
                 }
@@ -1122,8 +1123,14 @@ impl Game {
             let mut cities: Vec<_> = self.world.cities.iter().collect();
             cities.sort_by(|a, b| b.pop.total_cmp(&a.pop));
             for c in cities {
-                let (x, y) = cam.to_screen(c.x as f32 + 0.5, c.y as f32 + 0.5);
-                if x < -150.0 || y < -50.0 || x > cam.width + 150.0 || y > cam.height + 50.0 {
+                // ป้ายอยู่หน้าเมืองฝั่งกล้อง
+                let (s, k) = cam.yaw.sin_cos();
+                let near = 1.5f32.min(150.0 / zoom);
+                let (x, y) = (c.x as f32 + 0.5 + s * near, c.y as f32 + 0.5 + k * near);
+                let p = Vec3::new(x, self.relief.ground(x, y), y);
+                let Some((x, y, depth)) = cam.project(p).filter(|_| cam.sees(p)) else { continue };
+                let fade = 1.0 - ((depth / cam.dist() - 2.4) / 1.6).clamp(0.0, 1.0);
+                if fade <= 0.0 || x < -150.0 || y < -50.0 || x > cam.width + 150.0 || y > cam.height + 50.0 {
                     continue;
                 }
                 let capital = self.world.nations[c.nation as usize].capital == c.id;
@@ -1131,9 +1138,9 @@ impl Game {
                     text: c.name.clone(),
                     style: if capital { Style::Capital } else { Style::City },
                     x,
-                    y: y + 1.6 * cam.zoom,
+                    y,
                     color: if capital { [255, 224, 130] } else { [255; 3] },
-                    alpha: 1.0 - far,
+                    alpha: (1.0 - far) * fade,
                 });
             }
         }
@@ -1141,13 +1148,13 @@ impl Game {
             && self.lifted().is_none()
             && let Some(c) = self.world.city(id)
             && let Some(s) = self.scene.stroll(&self.world, c, k, self.time)
+            && let Some((x, y, _)) = cam.project(Vec3::new(s.x, self.relief.ground(s.x, s.y) + 0.2, s.y))
         {
-            let (x, y) = cam.to_screen(s.x, s.y);
             let text = folk::person(&self.world, c, k).name.to_string();
             // ชื่อคนที่เลือกต้องไม่ถูกชื่อเมืองเบียดหาย
             list.insert(
                 0,
-                Label { text, style: Style::City, x, y: y + 0.7 * cam.zoom, color: [255, 224, 130], alpha: 1.0 },
+                Label { text, style: Style::City, x, y: y - 14.0 * ratio, color: [255, 224, 130], alpha: 1.0 },
             );
         }
         self.labels.draw(&self.gl, (cam.width, cam.height), ratio, &list);

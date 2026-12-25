@@ -10,9 +10,9 @@ mod input;
 mod labels;
 mod scene;
 mod sound;
+mod stage;
 mod store;
 mod story;
-mod terrain;
 mod ui;
 
 fn main() {

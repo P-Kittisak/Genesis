@@ -104,16 +104,16 @@ impl Game {
         let (x, y) = self.world_at(sx, sy);
         let px = self.ratio() / self.cam.zoom;
         let near = |a: f32, b: f32| (a - x).hypot(b - y);
-        let far = (30.0 * px).max(1.2);
-        let lost = self.world.life.deeds.iter().find(|d| d.task == Task::Carry && near(d.spot.0, d.spot.1 - 0.3) < far);
+        let far = (34.0 * px).max(0.3);
+        let lost = self.world.life.deeds.iter().find(|d| d.task == Task::Carry && near(d.spot.0, d.spot.1) < far);
         if let Some(d) = lost {
             return Some((Held::Child(d.id), Lifted::Child(d.id)));
         }
-        let wolf = self.world.life.foes.iter().find(|f| f.kind == FoeKind::Wolves && near(f.x, f.y) < far.max(1.8));
+        let wolf = self.world.life.foes.iter().find(|f| f.kind == FoeKind::Wolves && near(f.x, f.y) < far.max(0.8));
         if let Some(f) = wolf {
             return Some((Held::Foe(f.id), Lifted::Foe(f.id)));
         }
-        let (city, k) = self.person_at(x, y, 26.0)?;
+        let (city, k) = self.person_at(sx, sy, 30.0)?;
         Some((Held::Folk(city), Lifted::Folk(city, k)))
     }
 
@@ -204,13 +204,15 @@ impl Game {
         let fast = speed.0.hypot(speed.1);
         let hard = fast > FLING;
         let px = self.ratio() / self.cam.zoom;
-        let far = if hard { (fast * 0.32 * px).min(26.0) / fast } else { 0.0 };
-        let to = ((x + speed.0 * far).clamp(0.5, W as f32 - 0.5), (y + speed.1 * far).clamp(0.5, H as f32 - 0.5));
+        let far = if hard { (fast * 0.32 * px).min(26.0) / (fast * px) } else { 0.0 };
+        let r = self.ratio();
+        let push = self.cam.sweep(speed.0 * r, speed.1 * r);
+        let to = ((x + push.0 * far).clamp(0.5, W as f32 - 0.5), (y + push.1 * far).clamp(0.5, H as f32 - 0.5));
         let gap = (to.0 - x).hypot(to.1 - y);
         if hard {
             sound::cue(Cue::Throw);
         }
-        let (long, high) = if hard { (0.45 + gap * 0.03, 1.2 + gap * 0.22) } else { (0.14, 0.4) };
+        let (long, high) = if hard { (0.45 + gap * 0.03, 1.2 + gap * 0.22) } else { (0.14, 0.12) };
         self.hand.toss = Some(Toss { what: g.what, shown: g.shown, from: (x, y), to, t: 0.0, long, high, hard });
     }
 

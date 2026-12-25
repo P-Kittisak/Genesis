@@ -12,6 +12,8 @@ struct Hands {
     start: (f32, f32),
     dragged: bool,
     painting: bool,
+    /// คลิกขวาค้างเพื่อหมุนกล้อง
+    turning: bool,
 }
 
 thread_local! {
@@ -29,6 +31,7 @@ pub fn down(e: &PointerEvent) {
         h.down.push((e.pointer_id(), x, y));
         if h.down.len() == 1 {
             (h.start, h.dragged) = ((x, y), false);
+            h.turning = e.button() == 2 || e.button() == 1;
             h.painting = e.button() == 0 && engine::with(|g| g.molds()).unwrap_or(false);
             if e.button() == 0 {
                 engine::with(|g| g.press(x, y, e.pointer_type() != "mouse"));
@@ -79,16 +82,22 @@ pub fn moved(e: &PointerEvent) {
                     engine::with(|g| g.hover(None));
                 }
             }
-            if h.dragged && !h.painting && !holding {
+            if h.dragged && h.turning {
+                engine::with(|g| g.turn((ox - x) * 0.0065, (y - oy) * 0.0045));
+            } else if h.dragged && !h.painting && !holding {
                 engine::with(|g| g.pan(x - ox, y - oy));
             }
         } else if h.down.len() == 2 {
             let other = h.down[1 - k];
             let before = (ox - other.1).hypot(oy - other.2).max(1.0);
             let after = (x - other.1).hypot(y - other.2).max(1.0);
+            let angle = |x: f32, y: f32| (y - other.2).atan2(x - other.1);
+            let twist = angle(x, y) - angle(ox, oy);
+            let twist = (twist + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
             engine::with(|g| {
                 g.pan((x - ox) / 2.0, (y - oy) / 2.0);
                 g.zoom(Some(((x + other.1) / 2.0, (y + other.2) / 2.0)), after / before);
+                g.turn(twist, 0.0);
             });
         }
         (h.down[k].1, h.down[k].2) = (x, y);
@@ -169,6 +178,11 @@ pub fn key(e: &KeyboardEvent) -> bool {
             "ArrowDown" | "KeyS" => g.pan(0.0, -90.0),
             "Equal" | "NumpadAdd" => g.zoom(None, 1.25),
             "Minus" | "NumpadSubtract" => g.zoom(None, 0.8),
+            "KeyZ" => g.turn(-0.14, 0.0),
+            "KeyX" => g.turn(0.14, 0.0),
+            "PageUp" => g.turn(0.0, 0.08),
+            "PageDown" => g.turn(0.0, -0.08),
+            "Home" => g.face_north(),
             _ => return false,
         }
         true
