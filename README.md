@@ -4,7 +4,7 @@
 
 **[เล่นเลยที่ p-kittisak.github.io/Genesis](https://p-kittisak.github.io/Genesis/)** ได้ทั้งคอมพิวเตอร์และมือถือ ไม่ต้องติดตั้ง
 
-![อาณาจักรยุคฟื้นฟูวิทยาการ](docs/screenshot.jpeg)
+![เมืองยุคอุตสาหกรรมในภาพ 3 มิติ](docs/screenshot.jpeg)
 
 ## เล่น
 
@@ -92,7 +92,7 @@ powershell -ExecutionPolicy Bypass -File scripts\check.ps1   # รูปแบ�
 
 เทคโนโลยีอยู่ใน `crates/world/src/tech.rs` ชื่อเมืองและอาณาจักรอยู่ใน `names.rs` ชื่อและราคาของพลังอยู่ใน `crates/world/src/power.rs` ผลของพลังอยู่ใน `cast.rs` ข้อความจดหมายอยู่ใน `crates/world/src/cards.rs` สัตว์ร้ายและฤดูกาลอยู่ใน `life.rs` คำพูดนกฮูกอยู่ใน `crates/view/src/narrator.rs` เสียงอยู่ใน `crates/game/src/sound.rs` ดนตรีอยู่ใน `sound/music.rs` ถ้าแก้ตัวสร้างแผนที่หรือรูปแบบบันทึก ให้เพิ่ม `VERSION` ใน `crates/world/src/save.rs`
 
-ถ้าแก้โมเดลใน `crates/view/src/models` ต้องอบเงาใหม่ (ราวหนึ่งนาที) ไม่อย่างนั้นเทสต์จะเตือน ส่วน `gallery` ถ่ายรูปโมเดลลงไฟล์ RGBA ดิบโดยไม่ต้องเปิดเกม
+ถ้าแก้โมเดลใน `crates/view/src/models` ต้องอบเงาใหม่ (ใช้เวลาไม่ถึงนาทีถึงราวหนึ่งนาที) ไม่อย่างนั้นเทสต์จะเตือน ส่วน `gallery` ถ่ายรูปโมเดลลงไฟล์ RGBA ดิบโดยไม่ต้องเปิดเกม
 
 ```bash
 . ./env.sh && cargo run --release -p gw-view --example bake

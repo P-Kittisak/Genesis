@@ -143,7 +143,7 @@ fn main() {
         work.into_iter().flat_map(|w| w.join().unwrap()).collect()
     });
     parts.sort_by_key(|p| p.0);
-    let mut out = kit.mark().to_vec();
+    let mut out = kit.header();
     parts.iter().for_each(|p| out.extend(&p.1));
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/models/ao.bin");
     std::fs::write(path, &out).unwrap();

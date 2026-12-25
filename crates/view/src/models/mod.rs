@@ -89,29 +89,37 @@ impl Kit {
     /// ปั้นทุกชิ้นแล้วใส่เงาซอกมุมที่อบไว้
     pub fn load() -> Kit {
         let mut kit = Kit::carve();
-        if kit.fits(AO) {
+        if let Some((_, shade)) = kit.open(AO) {
             let spots = kit.meshes.iter_mut().flat_map(|m| &mut m.verts);
-            spots.zip(&AO[8..]).for_each(|(v, ao)| v.misc[1] = *ao);
+            spots.zip(shade).for_each(|(v, ao)| v.misc[1] = *ao);
         }
         kit
     }
 
-    /// ลายนิ้วมือของรูปทรง ใช้รู้ว่าเงาที่อบไว้เก่าหรือยัง
-    pub fn mark(&self) -> [u8; 8] {
-        let mut h = 0xcbf2_9ce4_8422_2325u64;
-        for m in &self.meshes {
-            let near = m.verts.iter().map(|v| (v.pos.iter().sum::<f32>() * 16.0).round() as i64).sum::<i64>();
-            for x in [m.verts.len() as u64, m.index.len() as u64, (near / 64) as u64] {
-                h = (h ^ x).wrapping_mul(0x100_0000_01b3);
-            }
-        }
-        h.to_le_bytes()
+    /// หัวไฟล์ของเงาที่อบไว้: จำนวนจุดและผลรวมตำแหน่งของแต่ละชิ้น
+    pub fn header(&self) -> Vec<u8> {
+        let part = |m: &Mesh| {
+            let sum: f64 = m.verts.iter().flat_map(|v| v.pos).map(|p| p.abs() as f64).sum();
+            [(m.verts.len() as u32).to_le_bytes(), (sum as f32).to_le_bytes()].concat()
+        };
+        self.meshes.iter().flat_map(part).collect()
     }
-    pub fn fits(&self, ao: &[u8]) -> bool {
-        ao.len() == 8 + self.meshes.iter().map(|m| m.verts.len()).sum::<usize>() && ao[..8] == self.mark()
+
+    /// แยกหัวไฟล์กับเงา None ถ้าจำนวนจุดไม่ตรงกับโมเดล
+    fn open<'a>(&self, ao: &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
+        let (head, shade) = ao.split_at_checked(self.meshes.len() * 8)?;
+        let same = head.chunks(8).zip(&self.meshes).all(|(h, m)| h[..4] == (m.verts.len() as u32).to_le_bytes());
+        (same && shade.len() == self.meshes.iter().map(|m| m.verts.len()).sum::<usize>()).then_some((head, shade))
     }
+
+    /// เงาตรงกับรูปทรงปัจจุบันหรือไม่ ยอมให้คลาดเคลื่อนเล็กน้อย เพราะแต่ละระบบปัดเศษไม่เท่ากัน
     pub fn baked_is_fresh(&self) -> bool {
-        self.fits(AO)
+        let sum = |h: &[u8]| f32::from_le_bytes([h[4], h[5], h[6], h[7]]);
+        self.open(AO).is_some_and(|(head, _)| {
+            head.chunks(8)
+                .zip(self.header().chunks(8))
+                .all(|(a, b)| (sum(a) - sum(b)).abs() <= sum(b).abs() * 1e-4 + 1e-3)
+        })
     }
 
     pub fn carve() -> Kit {
