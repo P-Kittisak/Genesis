@@ -272,7 +272,8 @@ void main() {
   v_color = dry * (0.80 + clamp(a_pos.y, 0.0, 0.4) * 0.75);
   v_ao = 0.82 + clamp(a_pos.y * 0.6, 0.0, 0.18);
   if (u_fine.x > 0.5) {
-    v_ao = 0.58 + clamp(a_pos.y * 1.3, 0.0, 0.42);
+    // โคนกอมืดเฉพาะตอนมองใกล้ จากไกลทุ่งต้องสดเท่าเดิม
+    v_ao = mix(v_ao, 0.58 + clamp(a_pos.y * 1.3, 0.0, 0.42), 1.0 - smoothstep(0.028, 0.060, u_field.z));
     // ดอกไม้เล็กๆ แทรกในทุ่ง
     if (luck.y > 0.93 && u_season.x < 0.3 && biome != 3u) {
       vec3 petal = luck.x < 0.34 ? vec3(1.0, 0.95, 0.86) : luck.x < 0.67 ? vec3(1.0, 0.80, 0.22) : vec3(0.86, 0.46, 0.78);
