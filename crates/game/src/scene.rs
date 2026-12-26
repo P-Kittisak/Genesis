@@ -77,6 +77,8 @@ pub struct Scene {
     towns: Vec<Vec<Prop>>,
     next: usize,
     pub vents: Vec<Vent>,
+    /// ตัวคูณระยะที่ยังวาดโมเดลละเอียด
+    pub reach: f32,
 }
 
 fn plot(x: f32, y: f32) -> usize {
@@ -95,7 +97,7 @@ fn grown(cam: &Camera, p: Vec3, tall: f32, px: f32, most: f32) -> f32 {
 }
 
 impl Scene {
-    pub fn new() -> Scene {
+    pub fn new(reach: f32) -> Scene {
         Scene {
             spots: HashMap::new(),
             shape: u32::MAX,
@@ -104,6 +106,7 @@ impl Scene {
             towns: vec![vec![]; PLOTS],
             next: 0,
             vents: vec![],
+            reach,
         }
     }
 
@@ -332,11 +335,12 @@ impl Scene {
                     }
                     let at = Vec3::new(px, ph - cam.drop(px, py), py);
                     // พิกเซล CSS ต่อช่องตรงนั้น
-                    let fine = 1.0 / cam.grain((at - eye).length());
+                    let fine = self.reach / cam.grain((at - eye).length());
                     if fine > if town { 44.0 } else { 52.0 } {
                         let r = if town { 0.34 } else { 0.22 };
                         if sight.sees(px, ph + 0.3, py, 0.9, ph + 2.0) && !blocks(at, r) {
-                            out.push(p.model, p.inst);
+                            // เห็นชิ้นจิ๋วเมื่อคนหนึ่งคนสูงราวสิบห้าพิกเซลขึ้นไป
+                            if fine > 100.0 { out.push(p.model, p.inst) } else { out.push_mid(p.model, p.inst) }
                         }
                     } else if fine > if town { 15.0 } else { 17.0 } {
                         if p.far != p.model || fine > 24.0 {

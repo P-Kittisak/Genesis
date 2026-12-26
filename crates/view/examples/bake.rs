@@ -78,8 +78,8 @@ fn cast(tris: &[Tri], nodes: &[Node], p: Vec3, d: Vec3) -> (f32, f32) {
 
 fn shadow(m: &Mesh) -> Vec<u8> {
     let at = |i: u32| Vec3::from(m.verts[i as usize].pos);
-    let mut tris: Vec<Tri> = m
-        .index
+    // ทรงหยาบกับทรงมนซ้อนกันอยู่ ให้ทรงมนเป็นตัวบังแสงเพียงชุดเดียว
+    let mut tris: Vec<Tri> = m.index[m.rough..]
         .chunks(3)
         .map(|t| Tri {
             a: at(t[0]),

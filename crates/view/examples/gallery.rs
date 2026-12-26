@@ -31,7 +31,7 @@ fn main() {
         let (ox, oy) = ((k % cols * size + size / 2) as f32, (k / cols * size + size / 2) as f32);
         let screen: Vec<Vec3> =
             pts.iter().map(|p| Vec3::new(ox + (p.x - mid.x) * zoom, oy - (p.y - mid.y) * zoom, p.z)).collect();
-        for t in m.index.chunks(3) {
+        for t in m.index[m.rough..].chunks(3) {
             let (a, b, c) = (screen[t[0] as usize], screen[t[1] as usize], screen[t[2] as usize]);
             let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
             if area >= -1e-6 {

@@ -101,9 +101,14 @@ impl Camera {
         self.back().cross(self.right())
     }
     pub fn matrix(&self) -> Mat4 {
-        let d = self.dist();
         let view = Mat4::look_at_rh(self.eye(), self.target(), Vec3::Y);
-        Mat4::perspective_rh_gl(HALF * 2.0, self.width / self.height, d * 0.04, d * 7.0 + 60.0) * view
+        let (near, far) = self.planes();
+        Mat4::perspective_rh_gl(HALF * 2.0, self.width / self.height, near, far) * view
+    }
+    /// ระยะใกล้สุดและไกลสุดที่วาด
+    pub fn planes(&self) -> (f32, f32) {
+        let d = self.dist();
+        (d * 0.04, d * 7.0 + 60.0)
     }
 
     /// จุดในโลกอยู่ตรงไหนของจอ และไกลจากตาแค่ไหน None ถ้าอยู่หลังกล้อง

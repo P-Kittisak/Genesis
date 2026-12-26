@@ -57,30 +57,38 @@ impl Inst {
 /// รายการวัตถุแยกตามโมเดล
 #[derive(Default)]
 pub struct Cast {
-    near: Vec<Vec<Inst>>,
-    far: Vec<Vec<Inst>>,
+    /// ใกล้มาก ใกล้ ไกล
+    lists: [Vec<Vec<Inst>>; 3],
+    /// ซูมใกล้พอจะเห็นชิ้นจิ๋ว
+    pub close: bool,
 }
 
 impl Cast {
     pub fn new(kinds: usize) -> Cast {
-        Cast { near: vec![vec![]; kinds], far: vec![vec![]; kinds] }
+        Cast { lists: std::array::from_fn(|_| vec![vec![]; kinds]), close: true }
     }
     pub fn clear(&mut self) {
-        self.near.iter_mut().chain(&mut self.far).for_each(Vec::clear);
+        self.lists.iter_mut().flatten().for_each(Vec::clear);
     }
     pub fn push(&mut self, model: Id, i: Inst) {
-        self.near[model as usize].push(i);
+        self.lists[usize::from(!self.close)][model as usize].push(i);
+    }
+    /// ใกล้แต่ยังเล็กบนจอ ไม่วาดชิ้นจิ๋ว
+    pub fn push_mid(&mut self, model: Id, i: Inst) {
+        self.lists[1][model as usize].push(i);
     }
     /// ของไกล วาดเฉพาะส่วนหยาบ
     pub fn push_far(&mut self, model: Id, i: Inst) {
-        self.far[model as usize].push(i);
+        self.lists[2][model as usize].push(i);
     }
 }
 
 struct Part {
     first: i32,
     count: i32,
+    middle: i32,
     coarse: i32,
+    rough: i32,
     rig: Rig,
     pivots: [f32; 24],
 }
@@ -90,7 +98,8 @@ struct Run {
     model: usize,
     offset: i32,
     count: i32,
-    far: bool,
+    /// ลำดับใน `Cast::lists`
+    away: usize,
 }
 
 /// ชุดวัตถุบนการ์ดจอ
@@ -108,10 +117,10 @@ impl Crowd {
     pub fn upload(&mut self, gl: &glow::Context, cast: &Cast, flat: &mut Vec<Inst>) {
         flat.clear();
         self.runs.clear();
-        for (list, far) in [(&cast.near, false), (&cast.far, true)] {
+        for (away, list) in cast.lists.iter().enumerate() {
             for (model, v) in list.iter().enumerate().filter(|m| !m.1.is_empty()) {
                 let offset = (flat.len() * size_of::<Inst>()) as i32;
-                self.runs.push(Run { model, offset, count: v.len() as i32, far });
+                self.runs.push(Run { model, offset, count: v.len() as i32, away });
                 flat.extend_from_slice(v);
             }
         }
@@ -137,7 +146,7 @@ struct Program {
     spots: Vec<(&'static str, Spot)>,
 }
 
-const TEXTURES: [(&str, i32); 9] = [
+const TEXTURES: [(&str, i32); 11] = [
     ("u_height", 0),
     ("u_noise", 1),
     ("u_shadow", 2),
@@ -147,6 +156,8 @@ const TEXTURES: [(&str, i32); 9] = [
     ("u_image", 6),
     ("u_glare", 7),
     ("u_text", 8),
+    ("u_depth", 9),
+    ("u_corner", 10),
 ];
 
 impl Program {
@@ -189,15 +200,22 @@ struct Canvas {
     frame: glow::Framebuffer,
     parts: [glow::Renderbuffer; 2],
     flat: Target,
+    /// ความลึกที่อ่านได้ กับเงาในซอก
+    depth: Target,
+    corner: Target,
     glare: Vec<Target>,
 }
 
-/// ความละเอียดตามกำลังเครื่อง
-#[derive(Clone, Copy)]
+/// ความละเอียดตามกำลังเครื่องหรือตามที่ผู้เล่นเลือก
+#[derive(Clone, Copy, PartialEq)]
 pub struct Grade {
     pub samples: i32,
     pub shadow: i32,
     pub grass: i32,
+    /// ผิวนูน เงานุ่ม และเงาในซอก 0 ปิด 1 เต็ม 2 สูงสุด
+    pub rich: u8,
+    /// ตัวคูณระยะที่ยังวาดโมเดลละเอียด
+    pub reach: f32,
 }
 
 /// บรรยากาศของเฟรมนี้
@@ -235,7 +253,12 @@ pub struct Stage {
     shrink: Program,
     grow: Program,
     finish: Program,
+    corner: Program,
     shade: Target,
+    /// มุมแสงของเงาที่วาดค้างไว้ในแผนที่ พร้อมจุดที่มองและระยะตอนนั้น
+    held: Option<([Mat4; 2], Vec3, f32)>,
+    /// รอบนี้วาดเงาระยะไหน
+    turn: bool,
     canvas: Option<Canvas>,
     height: glow::Texture,
     land: glow::Texture,
@@ -270,6 +293,24 @@ fn target(gl: &glow::Context, w: i32, h: i32) -> Result<Target, String> {
     }
 }
 
+/// แผนที่เงาสองระยะวางติดกัน
+fn shade(gl: &Gl, side: i32) -> Result<Target, String> {
+    unsafe {
+        let shadow = gl::texture(gl)?;
+        gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::DEPTH_COMPONENT24, side * 2, side);
+        smooth(gl, glow::CLAMP_TO_EDGE, glow::LINEAR);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_COMPARE_MODE, glow::COMPARE_REF_TO_TEXTURE as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_COMPARE_FUNC, glow::LEQUAL as i32);
+        let shade_frame = gl.create_framebuffer()?;
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(shade_frame));
+        gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::DEPTH_ATTACHMENT, glow::TEXTURE_2D, Some(shadow), 0);
+        gl.draw_buffers(&[glow::NONE]);
+        gl.read_buffer(glow::NONE);
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        Ok(Target { frame: shade_frame, texture: shadow, size: (side, side) })
+    }
+}
+
 const PATCH: u32 = 16;
 
 impl Stage {
@@ -285,7 +326,9 @@ impl Stage {
             parts.push(Part {
                 first: (index.len() * 4) as i32,
                 count: m.index.len() as i32,
+                middle: m.middle as i32,
                 coarse: m.coarse as i32,
+                rough: m.rough as i32,
                 rig: m.rig,
                 pivots,
             });
@@ -329,21 +372,10 @@ impl Stage {
 
             let frame = gl.create_buffer()?;
             gl.bind_buffer(glow::UNIFORM_BUFFER, Some(frame));
-            gl.buffer_data_size(glow::UNIFORM_BUFFER, 80 * 4, glow::DYNAMIC_DRAW);
+            gl.buffer_data_size(glow::UNIFORM_BUFFER, 84 * 4, glow::DYNAMIC_DRAW);
             gl.bind_buffer_base(glow::UNIFORM_BUFFER, 0, Some(frame));
 
-            let shadow = gl::texture(gl)?;
-            let side = grade.shadow;
-            gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::DEPTH_COMPONENT24, side * 2, side);
-            smooth(gl, glow::CLAMP_TO_EDGE, glow::LINEAR);
-            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_COMPARE_MODE, glow::COMPARE_REF_TO_TEXTURE as i32);
-            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_COMPARE_FUNC, glow::LEQUAL as i32);
-            let shade_frame = gl.create_framebuffer()?;
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(shade_frame));
-            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::DEPTH_ATTACHMENT, glow::TEXTURE_2D, Some(shadow), 0);
-            gl.draw_buffers(&[glow::NONE]);
-            gl.read_buffer(glow::NONE);
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            let shade_map = shade(gl, grade.shadow)?;
 
             let noise = gl::texture(gl)?;
             let grit = art::grit(256);
@@ -383,12 +415,12 @@ impl Stage {
             let (height, land, owner) = (gl::texture(gl)?, gl::texture(gl)?, gl::texture(gl)?);
             use shaders::*;
             let model_names = ["u_rig", "u_pivot"];
-            let shade = "#define SHADOW\n";
+            let dark = "#define SHADOW\n";
             Ok(Stage {
                 model: Program::new(gl, "", MODEL_VERTEX, &[LIGHT, MODEL_FRAGMENT], &model_names)?,
                 model_shadow: Program::new(
                     gl,
-                    shade,
+                    dark,
                     MODEL_VERTEX,
                     &[SHADOW_FRAGMENT],
                     &["u_rig", "u_pivot", "u_light"],
@@ -401,13 +433,16 @@ impl Stage {
                     &["u_rig", "u_pivot", "u_field"],
                 )?,
                 terrain: Program::new(gl, "", TERRAIN_VERTEX, &[LIGHT, TERRAIN_FRAGMENT], &["u_brush", "u_borders"])?,
-                terrain_shadow: Program::new(gl, shade, TERRAIN_VERTEX, &[NOTHING], &["u_light"])?,
+                terrain_shadow: Program::new(gl, dark, TERRAIN_VERTEX, &[NOTHING], &["u_light"])?,
                 sky: Program::new(gl, "", SCREEN_VERTEX, &[LIGHT, SKY_FRAGMENT], &["u_back"])?,
                 sprite: Program::new(gl, "", SPRITE_VERTEX, &[SPRITE_FRAGMENT], &["u_side", "u_top", "u_bright"])?,
                 shrink: Program::new(gl, "", SCREEN_VERTEX, &[SHRINK_FRAGMENT], &["u_step"])?,
                 grow: Program::new(gl, "", SCREEN_VERTEX, &[GROW_FRAGMENT], &["u_step"])?,
-                finish: Program::new(gl, "", SCREEN_VERTEX, &[FINISH_FRAGMENT], &[])?,
-                shade: Target { frame: shade_frame, texture: shadow, size: (side, side) },
+                finish: Program::new(gl, "", SCREEN_VERTEX, &[FINISH_FRAGMENT], &["u_near"])?,
+                corner: Program::new(gl, "", SCREEN_VERTEX, &[CORNER_FRAGMENT], &["u_back"])?,
+                shade: shade_map,
+                held: None,
+                turn: false,
                 kit,
                 art,
                 grade,
@@ -431,6 +466,22 @@ impl Stage {
 
     pub fn forget(&mut self) {
         self.seen = None;
+    }
+
+    /// เปลี่ยนความละเอียดระหว่างเล่น
+    pub fn regrade(&mut self, gl: &Gl, grade: Grade) {
+        if grade.shadow != self.grade.shadow {
+            gl.active(0);
+            // สร้างใหม่ไม่ได้ก็ใช้แผนที่เงาเดิมต่อ
+            let Ok(new) = shade(gl, grade.shadow) else { return };
+            self.held = None;
+            let old = std::mem::replace(&mut self.shade, new);
+            unsafe {
+                gl.delete_framebuffer(old.frame);
+                gl.delete_texture(old.texture);
+            }
+        }
+        self.grade = grade;
     }
 
     /// ส่งแผนที่ให้การ์ดจอเมื่อมีอะไรเปลี่ยน `reshaped` คือรูปทรงแผ่นดินเปลี่ยนด้วย
@@ -477,7 +528,7 @@ impl Stage {
             if let Some(old) = self.canvas.take() {
                 gl.delete_framebuffer(old.frame);
                 old.parts.into_iter().for_each(|p| gl.delete_renderbuffer(p));
-                for t in old.glare.into_iter().chain([old.flat]) {
+                for t in old.glare.into_iter().chain([old.flat, old.depth, old.corner]) {
                     gl.delete_framebuffer(t.frame);
                     gl.delete_texture(t.texture);
                 }
@@ -496,12 +547,27 @@ impl Stage {
                 gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, spot, glow::RENDERBUFFER, Some(part));
             }
             let flat = target(gl, w, h)?;
+            let corner = target(gl, w, h)?;
+            let depth = {
+                let texture = gl::texture(gl)?;
+                gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::DEPTH_COMPONENT24, w, h);
+                smooth(gl, glow::CLAMP_TO_EDGE, glow::NEAREST);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32);
+                let frame = gl.create_framebuffer()?;
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(frame));
+                let spot = glow::DEPTH_ATTACHMENT;
+                gl.framebuffer_texture_2d(glow::FRAMEBUFFER, spot, glow::TEXTURE_2D, Some(texture), 0);
+                gl.draw_buffers(&[glow::NONE]);
+                gl.read_buffer(glow::NONE);
+                Target { frame, texture, size: (w, h) }
+            };
             let mut glare = vec![];
             for k in 1..6 {
                 glare.push(target(gl, (w >> k).max(2), (h >> k).max(2))?);
             }
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            self.canvas = Some(Canvas { size: (w, h), samples: self.grade.samples, frame, parts, flat, glare });
+            self.canvas =
+                Some(Canvas { size: (w, h), samples: self.grade.samples, frame, parts, flat, depth, corner, glare });
         }
         Ok(())
     }
@@ -511,12 +577,20 @@ impl Stage {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(crowd.buffer));
             for r in &crowd.runs {
                 // เงาใกล้มีแต่ของใกล้
-                if shadow == Some(0) && r.far {
+                if shadow == Some(0) && r.away == 2 {
                     continue;
                 }
                 let part = &self.parts[r.model];
                 let leafy = part.rig == Rig::Sway;
-                let coarse = r.far || (shadow.is_some() && !(leafy && shadow == Some(0)));
+                // ซูมใกล้มากข้ามทรงหยาบที่ส่วนต้น
+                let (skip, end) = if r.away == 2 || (shadow.is_some() && !(leafy && shadow == Some(0))) {
+                    (0, part.coarse)
+                } else if r.away == 1 || shadow.is_some() {
+                    (0, part.middle)
+                } else {
+                    (part.rough, part.count)
+                };
+                let (count, first) = (end - skip, part.first + skip * 4);
                 gl.vertex_attrib_pointer_f32(4, 4, glow::FLOAT, false, 32, r.offset);
                 gl.vertex_attrib_pointer_f32(5, 2, glow::FLOAT, false, 32, r.offset + 16);
                 gl.vertex_attrib_pointer_f32(6, 4, glow::UNSIGNED_BYTE, true, 32, r.offset + 24);
@@ -525,8 +599,7 @@ impl Stage {
                 if part.rig != Rig::Still && part.rig != Rig::Sway {
                     gl.uniform_3_f32_slice(program.at("u_pivot"), &part.pivots);
                 }
-                let count = if coarse { part.coarse } else { part.count };
-                gl.draw_elements_instanced(glow::TRIANGLES, count, glow::UNSIGNED_INT, part.first, r.count);
+                gl.draw_elements_instanced(glow::TRIANGLES, count, glow::UNSIGNED_INT, first, r.count);
             }
         }
     }
@@ -543,11 +616,22 @@ impl Stage {
     ) -> Result<(), String> {
         let (w, h) = (cam.width as i32, cam.height as i32);
         self.fit(gl, w, h)?;
-        let Some(canvas) = &self.canvas else { return Ok(()) };
         let sun = Vec3::new(-0.52, 0.68, 0.46).normalize();
         let dist = cam.dist();
         let reach = [(dist * 0.62).clamp(1.2, 60.0), (dist * 2.5).clamp(5.0, 190.0)];
-        let lights = reach.map(|s| light(cam, sun, s, self.grade.shadow as f32));
+        let mut lights = reach.map(|s| light(cam, sun, s, self.grade.shadow as f32));
+        // วาดเงาใหม่เฟรมละระยะสลับกัน อีกระยะใช้ภาพเดิมกับมุมแสงเดิม กล้องกระโดดไกลจึงวาดทั้งคู่
+        self.turn = !self.turn;
+        let mut fresh = [true; 2];
+        if let Some((old, at, from)) = self.held
+            && at.distance(cam.target()) < from * 0.04
+            && (dist / from - 1.0).abs() < 0.04
+        {
+            let keep = usize::from(self.turn);
+            (lights[keep], fresh[keep]) = (old[keep], false);
+        }
+        self.held = Some((lights, cam.target(), dist));
+        let Some(canvas) = &self.canvas else { return Ok(()) };
         let mut view = cam.matrix();
         view = Mat4::from_translation(Vec3::new(air.shake.0, air.shake.1, 0.0)) * view;
         self.fill_frame(gl, cam, air, view, lights, sun, reach[1]);
@@ -570,10 +654,12 @@ impl Stage {
             gl.enable(glow::CULL_FACE);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.shade.frame));
             gl.clear_depth_f32(1.0);
-            gl.clear(glow::DEPTH_BUFFER_BIT);
             let side = self.shade.size.0;
-            for (k, m) in lights.iter().enumerate() {
+            gl.enable(glow::SCISSOR_TEST);
+            for (k, m) in lights.iter().enumerate().filter(|(k, _)| fresh[*k]) {
                 gl.viewport(side * k as i32, 0, side, side);
+                gl.scissor(side * k as i32, 0, side, side);
+                gl.clear(glow::DEPTH_BUFFER_BIT);
                 gl.use_program(Some(self.terrain_shadow.id));
                 gl.uniform_matrix_4_f32_slice(self.terrain_shadow.at("u_light"), false, &m.to_cols_array());
                 self.draw_patches(gl, patches.len());
@@ -585,6 +671,7 @@ impl Stage {
                 }
             }
 
+            gl.disable(glow::SCISSOR_TEST);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(canvas.frame));
             gl.active_texture(glow::TEXTURE2);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.shade.texture));
@@ -638,14 +725,27 @@ impl Stage {
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(canvas.frame));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(canvas.flat.frame));
             gl.blit_framebuffer(0, 0, w, h, 0, 0, w, h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+            if self.grade.rich > 0 {
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(canvas.depth.frame));
+                gl.blit_framebuffer(0, 0, w, h, 0, 0, w, h, glow::DEPTH_BUFFER_BIT, glow::NEAREST);
+            }
             gl.invalidate_framebuffer(glow::READ_FRAMEBUFFER, &[glow::DEPTH_ATTACHMENT, glow::COLOR_ATTACHMENT0]);
-            self.finish(gl, canvas);
+            if self.grade.rich > 0 {
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(canvas.corner.frame));
+                gl.active_texture(glow::TEXTURE9);
+                gl.bind_texture(glow::TEXTURE_2D, Some(canvas.depth.texture));
+                gl.use_program(Some(self.corner.id));
+                gl.uniform_matrix_4_f32_slice(self.corner.at("u_back"), false, &view.inverse().to_cols_array());
+                gl.bind_vertex_array(Some(self.blank));
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            }
+            self.finish(gl, canvas, cam);
         }
         Ok(())
     }
 
     /// แสงเรืองแล้วส่งขึ้นจอ
-    unsafe fn finish(&self, gl: &Gl, canvas: &Canvas) {
+    unsafe fn finish(&self, gl: &Gl, canvas: &Canvas, cam: &Camera) {
         unsafe {
             gl.bind_vertex_array(Some(self.blank));
             gl.active_texture(glow::TEXTURE6);
@@ -677,7 +777,13 @@ impl Stage {
             gl.bind_texture(glow::TEXTURE_2D, Some(canvas.flat.texture));
             gl.active_texture(glow::TEXTURE7);
             gl.bind_texture(glow::TEXTURE_2D, Some(canvas.glare[0].texture));
+            gl.active_texture(glow::TEXTURE9);
+            gl.bind_texture(glow::TEXTURE_2D, Some(canvas.depth.texture));
+            gl.active_texture(glow::TEXTURE10);
+            gl.bind_texture(glow::TEXTURE_2D, Some(canvas.corner.texture));
             gl.use_program(Some(self.finish.id));
+            let (near, far) = cam.planes();
+            gl.uniform_4_f32(self.finish.at("u_near"), near, far, (self.grade.rich > 0) as u8 as f32, 0.0);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
     }
@@ -703,7 +809,7 @@ impl Stage {
         mix(&mut high, [0.52, 0.44, 0.34], air.season[2] * 0.6);
         mix(&mut low, [0.86, 0.68, 0.42], air.season[2] * 0.6);
         let (eye, aim) = (cam.eye(), cam.target());
-        let mut f: Vec<f32> = Vec::with_capacity(80);
+        let mut f: Vec<f32> = Vec::with_capacity(84);
         f.extend(view.to_cols_array());
         lights.iter().for_each(|m| f.extend(m.to_cols_array()));
         f.extend([eye.x, eye.y, eye.z, cam.dist()]);
@@ -714,6 +820,7 @@ impl Stage {
         f.extend([low[0], low[1], low[2], air.flash]);
         f.extend(air.season);
         f.extend([cam.width, cam.height, cam.ratio / cam.zoom, reach * 0.94]);
+        f.extend([self.grade.rich as f32, 0.0, 0.0, 0.0]);
         unsafe {
             gl.bind_buffer(glow::UNIFORM_BUFFER, Some(self.frame));
             gl.buffer_sub_data_u8_slice(glow::UNIFORM_BUFFER, 0, bytes(&f));

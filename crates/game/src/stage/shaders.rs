@@ -13,6 +13,7 @@ layout(std140) uniform Frame {
   vec4 u_low;      // สีขอบฟ้า, แสงวาบ
   vec4 u_season;   // หิมะ, ดอกไม้, โลกร้อน, ดาว (0 เขียว 1 น้ำแข็ง 2 ลาวา 3 สมุทร)
   vec4 u_screen;   // กว้าง สูง, ช่องต่อพิกเซล CSS ตรงจุดที่มอง, ระยะที่เงาเริ่มจาง
+  vec4 u_fine;     // ความละเอียดของผิวและแสง (0 เบา 1 เต็ม 2 สูงสุด)
 };
 uniform highp sampler2D u_height;
 uniform sampler2D u_noise;
@@ -55,6 +56,15 @@ float sunlight(vec3 p, float slope) {
     s.x = (s.x + float(k)) * 0.5;
     vec2 px = vec2(0.5, 1.0) / float(textureSize(u_shadow, 0).y);
     float turn = hash1(gl_FragCoord.xy) * 6.283;
+    if (u_fine.x > 0.5) {
+      // จุดสุ่มแบบเกลียว เงาจึงนุ่มและไม่เห็นขั้น
+      int taps = u_fine.x > 1.5 ? 16 : 9;
+      for (int j = 0; j < taps; j++) {
+        float f = (float(j) + 0.5) / float(taps), w = turn + float(j) * 2.39996;
+        sum += texture(u_shadow, vec3(s.xy + vec2(cos(w), sin(w)) * sqrt(f) * (u_fine.x > 1.5 ? 2.9 : 1.9) * px, s.z));
+      }
+      return mix(1.0, sum / float(taps), fade);
+    }
     vec2 r = vec2(cos(turn), sin(turn)) * 1.35;
     sum = texture(u_shadow, s) * 0.2
       + texture(u_shadow, vec3(s.xy + r * px, s.z)) * 0.2 + texture(u_shadow, vec3(s.xy - r * px, s.z)) * 0.2
@@ -90,6 +100,24 @@ vec3 air(vec3 c, vec3 p) {
   float haze = 1.0 - exp(-pow(max(d - 0.9, 0.0) * 0.30, 1.6));
   vec3 far = mix(u_low.rgb, vec3(0.62, 0.50, 0.34), u_high.w * 0.6);
   return mix(c, far, haze * 0.82);
+}
+/// ฟ้าที่ผิวมันสะท้อน มีเมฆเมื่อใช้ความละเอียดเต็ม
+vec3 mirror(vec3 r) {
+  vec3 c = mix(u_low.rgb, u_high.rgb, clamp(r.y * 1.25, 0.0, 1.0));
+  if (u_fine.x < 0.5) return c;
+  vec2 w = r.xz / (abs(r.y) + 0.28);
+  float puff = grit(w * 0.055 + vec2(u_day.w * 0.0008, 0.0)).r * 0.6 + grit(w * 0.17 + 0.3).g * 0.4;
+  return mix(c, vec3(0.92, 0.95, 1.0) * (0.5 + 0.3 * u_day.r), smoothstep(0.52, 0.68, puff) * smoothstep(0.0, 0.25, r.y) * 0.7);
+}
+/// ผิวนูนตามความสูง `high` หน่วยโลก
+vec3 emboss(vec3 n, vec3 p, float high) {
+  vec3 a = dFdx(p), b = dFdy(p), r1 = cross(b, n), r2 = cross(n, a);
+  float det = dot(a, r1);
+  // ขอบที่ความสูงขาดเป็นขั้นจะชันเกินจริง จำกัดไว้ไม่ให้เกิดจุดดำ
+  vec2 rise = vec2(dFdx(high) / max(length(a), 1e-7), dFdy(high) / max(length(b), 1e-7));
+  rise = clamp(rise, -0.55, 0.55) * vec2(length(a), length(b));
+  vec3 m = abs(det) * n - sign(det) * (rise.x * r1 + rise.y * r2);
+  return dot(m, m) > 0.0 ? normalize(m) : n;
 }
 vec3 linear(vec3 c) { return c * c * (c * 0.305306 + 0.694694); }
 "#;
@@ -243,6 +271,14 @@ void main() {
 #ifdef GRASS
   v_color = dry * (0.80 + clamp(a_pos.y, 0.0, 0.4) * 0.75);
   v_ao = 0.82 + clamp(a_pos.y * 0.6, 0.0, 0.18);
+  if (u_fine.x > 0.5) {
+    v_ao = 0.58 + clamp(a_pos.y * 1.3, 0.0, 0.42);
+    // ดอกไม้เล็กๆ แทรกในทุ่ง
+    if (luck.y > 0.93 && u_season.x < 0.3 && biome != 3u) {
+      vec3 petal = luck.x < 0.34 ? vec3(1.0, 0.95, 0.86) : luck.x < 0.67 ? vec3(1.0, 0.80, 0.22) : vec3(0.86, 0.46, 0.78);
+      v_color = mix(v_color, petal, smoothstep(0.20, 0.27, a_pos.y));
+    }
+  }
   v_n = normalize(vec3(n.x * 0.3, 1.0, n.z * 0.3));
 #endif
   v_tint = tint;
@@ -308,7 +344,7 @@ void main() {
   float foot = length(fwidth(o)) + 1e-5;
   float near = 1.0 - smoothstep(0.03, 0.16, foot);
   vec4 g = grit(uv * 0.23), h = grit(uv * 0.9 + 0.37);
-  float rough = 0.9, shine = 0.0, wrap = 0.0, glow = 0.0, bump = 0.0;
+  float rough = 0.9, shine = 0.0, wrap = 0.0, glow = 0.0, high = 0.0;
 
   if (mat == 14) {
     vec2 q = v_uv - 0.5;
@@ -327,7 +363,7 @@ void main() {
     float gap = smoothstep(0.0, 0.09, abs(fract(row) - 0.5) * -1.0 + 0.5);
     float grain = grit(vec2(uv.x * 0.35, uv.y * 3.1)).g;
     base *= mix(1.0, (0.70 + 0.52 * grain) * (0.52 + 0.48 * gap) * (0.92 + 0.16 * hash1(vec2(floor(row), 3.0))), near);
-    bump = near * 0.2;
+    high = gap * 0.016 + grain * 0.018;
   } else if (mat == 3 || mat == 4) {
     vec2 s = mat == 4 ? vec2(0.30, 0.13) : vec2(0.62, 0.34);
     vec2 b = uv / s;
@@ -338,6 +374,7 @@ void main() {
     float vary = 0.80 + 0.36 * hash1(id + 3.1);
     vec3 mortar = mat == 4 ? base * 0.5 + 0.20 : base * 0.50;
     base = mix(base * (0.9 + 0.2 * g.r), mix(base * vary * (0.84 + 0.32 * h.r), mortar, joint * 0.8), near);
+    high = (1.0 - joint) * (mat == 4 ? 0.016 : 0.026) + h.r * 0.014 + hash1(id) * 0.008;
   } else if (mat == 5) {
     float slope = max(length(vec2(on.x, on.z)), 0.25);
     float along = an.x > an.z ? o.z : o.x;
@@ -347,19 +384,22 @@ void main() {
     float scale = f.y - 0.36 * pow(abs(f.x * 2.0 - 1.0), 2.0);
     float shadow = smoothstep(-0.12, 0.42, scale);
     base *= mix(1.0, (0.56 + 0.56 * shadow) * (0.86 + 0.28 * hash1(floor(vec2(col, row)))), near);
+    high = shadow * 0.030 + (1.0 - pow(abs(f.x * 2.0 - 1.0), 2.0)) * 0.018;
     rough = 0.6;
-    shine = 0.10;
+    shine = u_fine.x > 0.5 ? 0.22 : 0.10;
   } else if (mat == 6) {
     float along = an.x > an.z ? o.z : o.x;
     float straw = grit(vec2(along * 1.9, o.y * 0.17)).r;
     float layer = fract(o.y * 2.3 + straw * 0.3);
     base *= mix(1.0, (0.62 + 0.72 * straw) * (0.74 + 0.30 * layer), near) * (0.9 + 0.2 * g.g);
+    high = straw * 0.05 + layer * 0.03;
   } else if (mat == 7) {
     rough = 0.32;
     shine = 0.55;
     base *= 0.88 + 0.24 * g.r;
     float seam = smoothstep(0.0, 0.03, abs(fract(o.y * 0.9) - 0.5));
     base *= mix(1.0, 0.72 + 0.28 * seam, near);
+    high = seam * 0.008 + h.r * 0.004;
   } else if (mat == 8) {
     rough = 0.06;
     shine = 1.0;
@@ -367,6 +407,7 @@ void main() {
   } else if (mat == 9) {
     float weave = 0.93 + 0.07 * sin(uv.x * 150.0) * sin(uv.y * 150.0) * near;
     base *= weave * (0.82 + 0.34 * g.r);
+    high = g.g * 0.06;
     wrap = 0.3;
   } else if (mat == 10) {
     wrap = 0.35;
@@ -377,6 +418,15 @@ void main() {
   } else if (mat == 12) {
     base *= 0.86 + 0.22 * g.r + 0.06 * h.g * near;
     base *= mix(0.80, 1.0, smoothstep(0.0, 0.6, o.y + g.g * 0.4));
+    high = h.r * 0.010 + g.b * 0.012;
+    if (u_fine.x > 0.5) {
+      // คราบน้ำไหลและปูนกะเทาะ
+      float streak = grit(vec2(uv.x * 1.3, uv.y * 0.09)).b;
+      base *= 1.0 - 0.20 * smoothstep(0.52, 0.72, streak) * near;
+      float chip = smoothstep(0.70, 0.78, grit(uv * 0.41 + 0.2).r);
+      base = mix(base, base * vec3(0.80, 0.70, 0.60), chip * 0.35 * near);
+      high -= chip * 0.010;
+    }
   } else if (mat == 13) {
     vec2 b = uv * vec2(2.4, 1.9);
     vec2 f = fract(b), id = floor(b);
@@ -386,6 +436,7 @@ void main() {
     vec3 warm = mix(vec3(1.0, 0.72, 0.36), vec3(0.45, 0.85, 1.0), step(0.86, hash1(id + 9.0)));
     glow = pane * lamp * 0.55 * wide + 0.10 * (1.0 - wide);
     base = mix(base * 0.42, mix(base, warm, glow > 0.2 ? 0.85 : 0.0), mix(0.6, pane, wide));
+    high = -pane * 0.03 * wide;
     rough = 0.16;
     shine = 0.7;
   } else if (mat == 15) {
@@ -393,12 +444,17 @@ void main() {
     base *= (0.70 + 0.5 * g.r) * mix(1.0, 0.78 + 0.3 * h.g, near) * (0.82 + 0.18 * crack);
     float moss = smoothstep(0.5, 0.9, n.y) * smoothstep(0.50, 0.62, grit(v_pos.xz * 0.9).g) * (1.0 - step(0.5, u_season.w));
     base = mix(base, vec3(0.16, 0.26, 0.07), moss * 0.55);
+    high = g.r * 0.12 + h.g * 0.05 - crack * 0.03;
   } else {
     base *= 0.94 + 0.12 * g.r;
     shine = 0.06;
     rough = 0.5;
   }
 
+  if (u_fine.x > 0.5 && mat != 14 && mat != 11 && mat != 10 && mat != 8) {
+    float size = length(dFdx(v_pos)) / max(length(dFdx(o)), 1e-6);
+    n = emboss(n, v_pos, high * size * near);
+  }
   // หิมะเกาะด้านบน
   float snow = max(v_extra.a, u_season.x * step(mat == 11 ? 2.0 : 0.0, 1.0));
   if (snow > 0.0 && mat != 11 && mat != 10) {
@@ -423,7 +479,8 @@ void main() {
     float spec = pow(clamp(dot(n, half_way), 0.0, 1.0), power) * (power + 8.0) * 0.025;
     float fresnel = 0.05 + 0.95 * pow(1.0 - clamp(dot(n, eye), 0.0, 1.0), 5.0);
     vec3 r = reflect(-eye, n);
-    vec3 env = mix(u_low.rgb, u_high.rgb, clamp(r.y * 1.2, 0.0, 1.0)) * smoothstep(-0.5, 0.2, r.y);
+    vec3 env = mirror(r) * smoothstep(-0.5, 0.2, r.y);
+    if (mat == 8 && u_fine.x > 0.5) fresnel = max(fresnel, 0.24);
     float metal = mat == 7 ? 0.7 : 0.0;
     vec3 tint = mix(vec3(1.0), base * 1.6, metal);
     c = c * (1.0 - metal * 0.45) + (env * max(fresnel, metal * 0.5) + u_day.rgb * spec * 0.6) * shine * tint * v_ao;
@@ -512,7 +569,12 @@ void main() {
     float ripple = clamp(1.0 - px * 1.8, 0.0, 1.0);
     vec2 a = grit(q + vec2(time * 0.016, time * 0.009)).rg - 0.5, b = grit(q * 2.7 - vec2(time * 0.021, -time * 0.015)).gb - 0.5;
     vec2 s = grit(p * 3.1 + vec2(time * 0.05, 0.0)).br - 0.5;
-    vec3 n = normalize(vec3((a * 0.55 + b * 0.4 + s * 0.22 * close) * ripple * 0.75, 1.0).xzy);
+    vec2 tilt = a * 0.55 + b * 0.4 + s * 0.22 * close;
+    if (u_fine.x > 0.5) {
+      vec2 w1 = grit(p * 0.83 + vec2(time * 0.031, -time * 0.012)).gr - 0.5, w2 = grit(p * 7.7 - vec2(time * 0.09, time * 0.07)).rb - 0.5;
+      tilt += w1 * 0.42 + w2 * 0.20 * close;
+    }
+    vec3 n = normalize(vec3(tilt * ripple * 0.75, 1.0).xzy);
     float shore = deep + (fine.r - 0.5) * 0.10;
     if (lava) {
       vec2 flow = p * 0.09 + vec2(time * 0.004, time * 0.0024);
@@ -533,7 +595,12 @@ void main() {
       float lit = sunlight(v_pos, 1.0) * cloudShade(p);
       float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(dot(n, eye), 0.0, 1.0), 5.0);
       vec3 r = reflect(-eye, n);
-      vec3 env = mix(u_low.rgb, u_high.rgb, clamp(r.y * 1.3, 0.0, 1.0));
+      vec3 env = mirror(vec3(r.x, abs(r.y), r.z));
+      if (u_fine.x > 0.5 && !icy) {
+        // แสงหักเหเป็นลายบนพื้นทรายน้ำตื้น
+        float net = 1.0 - abs(grit(p * 0.95 + time * 0.012).r - grit(p * 1.07 - time * 0.010).g) * 5.0;
+        body += vec3(0.30, 0.42, 0.34) * pow(clamp(net, 0.0, 1.0), 5.0) * (1.0 - smoothstep(0.05, 0.75, deep)) * lit * ripple * 0.55;
+      }
       c = body * (skyward(vec3(0.0, 1.0, 0.0)) * 0.5 + u_day.rgb * 0.62 * lit);
       c = mix(c, env, clamp(fresnel, 0.0, 0.85));
       float spec = pow(clamp(dot(n, normalize(eye + u_sun.xyz)), 0.0, 1.0), 420.0);
@@ -679,6 +746,14 @@ void main() {
       }
     }
     vec3 up = normalize(n + vec3((fine.r - 0.5) * 0.35 + (tiny.r - 0.5) * 0.5 * close, 0.0, (fine.g - 0.5) * 0.35 + (tiny.g - 0.5) * 0.5 * close));
+    if (u_fine.x > 0.5) {
+      // ก้อนกรวดและเม็ดดินนูนขึ้นเมื่อมองใกล้
+      vec4 crumb = grit(p * 17.0);
+      float stony = smoothstep(0.62, 0.74, crumb.b) * (1.0 - smoothstep(0.004, 0.016, px));
+      c = mix(c, vec3(0.40, 0.37, 0.33) * (0.7 + 0.6 * crumb.r), stony * 0.28 * (1.0 - town));
+      c *= mix(1.0, 0.90 + 0.20 * crumb.g, 1.0 - smoothstep(0.004, 0.02, px));
+      up = emboss(up, v_pos, (tiny.g * 0.0045 + crumb.g * 0.0008 + stony * 0.0014) * close);
+    }
     float wood = float(land.b) / 255.0;
     // ป่ามองไกลเป็นพื้นเข้ม
     c *= 1.0 - 0.34 * wood * smoothstep(0.02, 0.12, px);
@@ -866,9 +941,28 @@ pub const FINISH_FRAGMENT: &str = r#"
 in vec2 v_uv;
 uniform sampler2D u_image;
 uniform sampler2D u_glare;
+uniform sampler2D u_corner;
+uniform highp sampler2D u_depth;
+uniform vec4 u_near;  // ระนาบใกล้ ไกล, 1 ถ้ามีเงาซอก
 out vec4 color;
+float away(vec2 uv) { float z = texture(u_depth, uv).r * 2.0 - 1.0; return 2.0 * u_near.x * u_near.y / (u_near.y + u_near.x - z * (u_near.y - u_near.x)); }
 void main() {
   vec3 c = texture(u_image, v_uv).rgb;
+  if (u_near.z > 0.5) {
+    vec2 px = 1.0 / vec2(textureSize(u_image, 0));
+    float here = away(v_uv), sum = 0.0, all = 0.0;
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+      vec2 q = v_uv + vec2(x, y) * px;
+      float w = exp(-abs(away(q) - here) / here * 60.0) + 1e-4;
+      sum += texture(u_corner, q).r * w;
+      all += w;
+    }
+    float open = sum / all;
+    c *= mix(vec3(0.34, 0.33, 0.42), vec3(1.0), open);
+    // คมขึ้นเล็กน้อยหลังย่อจากภาพใหญ่
+    vec3 soft = (texture(u_image, v_uv + vec2(px.x, 0.0)).rgb + texture(u_image, v_uv - vec2(px.x, 0.0)).rgb + texture(u_image, v_uv + vec2(0.0, px.y)).rgb + texture(u_image, v_uv - vec2(0.0, px.y)).rgb) * 0.25;
+    c = clamp(c + (texture(u_image, v_uv).rgb - soft) * 0.22, 0.0, 1.0);
+  }
   vec3 b = texture(u_glare, v_uv).rgb;
   c = 1.0 - (1.0 - c) * (1.0 - min(b * 0.85, 0.95));
   vec2 d = v_uv - 0.5;
@@ -876,4 +970,42 @@ void main() {
   c = mix(c, vec3(1.0, 0.98, 0.9), u_low.w);
   c += (hash1(gl_FragCoord.xy + fract(u_day.w)) - 0.5) / 255.0;
   color = vec4(c, 1.0);
+}"#;
+
+/// เงาในซอก: วัดว่ารอบจุดนั้นมีของบังฟ้ามากเพียงใดจากภาพความลึก
+pub const CORNER_FRAGMENT: &str = r#"
+in vec2 v_uv;
+uniform highp sampler2D u_depth;
+uniform mat4 u_back;
+out vec4 color;
+vec3 spot(vec2 uv) {
+  vec4 q = u_back * vec4(vec3(uv, texture(u_depth, uv).r) * 2.0 - 1.0, 1.0);
+  return q.xyz / q.w;
+}
+void main() {
+  color = vec4(1.0);
+  if (texture(u_depth, v_uv).r >= 1.0) return;
+  vec2 px = 1.0 / vec2(textureSize(u_depth, 0));
+  vec3 p = spot(v_uv);
+  float dist = length(p - u_eye.xyz), far = dist / u_eye.w;
+  if (far > 3.2) return;
+  vec3 r = spot(v_uv + vec2(px.x, 0.0)) - p, l = p - spot(v_uv - vec2(px.x, 0.0));
+  vec3 t = spot(v_uv + vec2(0.0, px.y)) - p, b = p - spot(v_uv - vec2(0.0, px.y));
+  vec3 n = normalize(cross(dot(r, r) < dot(l, l) ? r : l, dot(t, t) < dot(b, b) ? t : b));
+  float reach = clamp(dist * 0.040, 0.05, 0.9);
+  float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  vec3 side = normalize(abs(n.y) < 0.9 ? cross(n, vec3(0, 1, 0)) : cross(n, vec3(1, 0, 0))), up = cross(n, side);
+  float sum = 0.0;
+  const int N = 16;
+  for (int i = 0; i < N; i++) {
+    float f = (float(i) + 0.5) / float(N), a = turn + float(i) * 2.39996;
+    float tall = 1.0 - fract(float(i) * 0.618);
+    vec3 d = (side * cos(a) + up * sin(a)) * sqrt(1.0 - tall * tall * 0.9) + n * (0.12 + tall * 0.88);
+    vec3 s = p + n * reach * 0.04 + d * reach * (0.08 + 0.92 * f * f);
+    vec4 q = u_view * vec4(s, 1.0);
+    float gap = length(s - u_eye.xyz) - length(spot(q.xy / q.w * 0.5 + 0.5) - u_eye.xyz);
+    sum += step(reach * 0.03, gap) * smoothstep(reach * 2.2, reach * 0.6, gap);
+  }
+  float open = 1.0 - sum / float(N);
+  color = vec4(vec3(mix(pow(clamp(open * 1.08, 0.0, 1.0), 1.5), 1.0, smoothstep(1.6, 3.2, far))), 1.0);
 }"#;

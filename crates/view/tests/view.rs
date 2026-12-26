@@ -67,6 +67,8 @@ fn models_are_whole_and_their_baked_shade_is_fresh() {
     for (m, name) in kit.meshes.iter().zip(&kit.names) {
         assert!(!m.index.is_empty() && m.coarse <= m.index.len() && m.coarse > 0, "{name}");
         assert!(m.index.len().is_multiple_of(3) && m.coarse.is_multiple_of(3), "{name}");
+        assert!(m.rough.is_multiple_of(3) && m.rough <= m.coarse, "{name}");
+        assert!(m.middle.is_multiple_of(3) && (m.coarse..=m.index.len()).contains(&m.middle), "{name}");
         assert!(m.index.iter().all(|i| (*i as usize) < m.verts.len()), "{name}");
         assert!(m.verts.iter().all(|v| v.pos.iter().all(|p| p.is_finite() && p.abs() < 20.0)), "{name}");
         assert!(m.verts.len() < 18_000, "{name} หนักไป {}", m.verts.len());

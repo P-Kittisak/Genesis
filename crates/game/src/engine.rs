@@ -92,6 +92,7 @@ pub struct Game {
     town_clock: f32,
     save_clock: f32,
     pace: Pace,
+    pub level: u8,
     /// คลิปเปิดเกมบังอยู่ ไม่ต้องวาดให้เปลืองแรง
     pub asleep: bool,
     /// การ์ดจอถูกยึดคืน หยุดทุกอย่างจนกว่าจะได้กลับมา
@@ -114,13 +115,26 @@ pub struct Game {
     framed: Option<[f32; 7]>,
 }
 
+/// ระดับภาพที่ผู้เล่นเลือก 0 อัตโนมัติ 1 ประหยัด 2 สูง 3 สูงสุด
+pub const LEVELS: [&str; 4] = ["อัตโนมัติ", "ประหยัด", "สูง", "สูงสุด"];
+
+fn level() -> u8 {
+    store::number("graphics", 0.0).clamp(0.0, 3.0) as u8
+}
+
 /// มือถือวาดน้อยลงให้ลื่นและไม่ร้อน
-fn grade() -> Grade {
+fn grade(level: u8) -> Grade {
     let phone = web_sys::window().is_some_and(|w| {
         let side = |v: Result<wasm_bindgen::JsValue, _>| v.ok().and_then(|v| v.as_f64()).unwrap_or(2000.0);
         side(w.inner_width()).min(side(w.inner_height())) < 560.0
     });
-    if phone { Grade { samples: 2, shadow: 1024, grass: 84 } } else { Grade { samples: 4, shadow: 2048, grass: 150 } }
+    let light = Grade { samples: 2, shadow: 1024, grass: 84, rich: 0, reach: 1.0 };
+    match level {
+        1 => light,
+        0 if phone => light,
+        3 => Grade { samples: 4, shadow: 4096, grass: 230, rich: 2, reach: 1.3 },
+        _ => Grade { samples: 4, shadow: 2048, grass: 160, rich: 1, reach: 1.0 },
+    }
 }
 
 fn voice(kind: FoeKind) -> Cue {
@@ -246,7 +260,7 @@ impl Game {
             .flatten()
             .ok_or("เบราว์เซอร์นี้เปิด WebGL2 ไม่ได้ ลองเปิดการเร่งด้วยฮาร์ดแวร์ หรือใช้ Chrome, Edge, Firefox รุ่นใหม่")?;
         let gl: Gl = Rc::new(glow::Context::from_webgl2_context(raw.unchecked_into()));
-        let stage = Stage::new(&gl, grade())?;
+        let stage = Stage::new(&gl, grade(level()))?;
         let kinds = stage.kit.meshes.len();
         let crowd = || Ok::<_, String>((Cast::new(kinds), Crowd::new(&gl)?));
         let batch = || Batch::new(&gl);
@@ -286,11 +300,12 @@ impl Game {
             town_clock: 0.0,
             save_clock: 0.0,
             pace: Pace::default(),
+            level: level(),
             asleep: false,
             lost: false,
             stage,
             relief: Relief::default(),
-            scene: Scene::new(),
+            scene: Scene::new(grade(level()).reach),
             fx: Fx::new(),
             labels: Labels::new(&gl)?,
             fixed: crowd()?,
@@ -345,7 +360,24 @@ impl Game {
 
     /// พิกเซลจริงของ canvas ต่อพิกเซล CSS
     pub fn ratio(&self) -> f32 {
-        pixel_ratio() * self.pace.quality
+        // เลือกระดับเองแล้วภาพจะคมเท่าเดิมเสมอ สูงสุดวาดใหญ่กว่าจอแล้วย่อลง
+        pixel_ratio()
+            * match self.level {
+                0 => self.pace.quality,
+                1 => 0.75,
+                3 => 1.5,
+                _ => 1.0,
+            }
+    }
+
+    /// เปลี่ยนระดับภาพแล้วจำไว้
+    pub fn set_level(&mut self, level: u8) {
+        self.level = level.min(3);
+        store::set_number("graphics", self.level as f32);
+        self.stage.regrade(&self.gl, grade(self.level));
+        self.scene.reach = self.stage.grade.reach;
+        self.pace = Pace::default();
+        self.framed = None;
     }
 
     pub fn save(&mut self) {
@@ -1039,6 +1071,7 @@ impl Game {
         over.clear();
         bright.clear();
         self.moving.0.clear();
+        self.moving.0.close = self.cam.zoom / self.cam.ratio * self.scene.reach > 110.0;
         let part = self.owed.clamp(0.0, 1.0);
         let (lifted, held, flying) = (self.lifted(), self.dangling(), self.flying());
         let (land, tools, out) = (&self.relief, (&self.stage.kit, &self.stage.art), &mut self.moving.0);

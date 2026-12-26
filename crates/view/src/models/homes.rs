@@ -443,7 +443,104 @@ pub fn house(style: usize, age: usize, k: usize) -> Mesh {
             b.ball(v(-w * 0.2, 0.34, d / 2.0 + 0.4), Vec3::splat(0.05), 3, 0.0);
         }
     });
+    b.tiny(|b| {
+        lived_in(b, style, age, k, (w, d), (up, y));
+        if age >= 3 && style != 0 {
+            let top = y + d * 0.95 + 0.3;
+            b.ink(Mat::Stone, [150, 142, 134]).slab(v(w * 0.28, top, -d * 0.2), 0.42, 0.06, 0.42);
+            b.ink(Mat::Plain, [196, 104, 72]);
+            for x in [-0.08, 0.08] {
+                b.drum(v(w * 0.28 + x, top + 0.06, -d * 0.2), 0.06, 0.05, 0.16, 7);
+            }
+        }
+    });
     b.done()
+}
+
+/// ร่องรอยของคนอยู่: ค้ำชายคา หินรองฐาน กองฟืน เถาไม้เลื้อย ราวตากผ้า และรางน้ำ
+fn lived_in(b: &mut Build, style: usize, age: usize, k: usize, (w, d): (f32, f32), (up, y): (f32, f32)) {
+    let beam = shade(LOOKS[style].wall, 0.62);
+    b.ink(Mat::Wood, if style == 1 || style == 5 { [122, 86, 58] } else { beam });
+    b.sides(w, d, |b, wide| {
+        for j in 0..4 {
+            let x = (j as f32 / 3.0 - 0.5) * wide * 0.84;
+            b.slab(v(x, y - 0.12, 0.09), 0.055, 0.08, 0.2);
+            b.log(v(x, y - 0.3, 0.01), v(x, y - 0.08, 0.17), 0.018, 4);
+        }
+    });
+    if up < 0.4 {
+        // หินรองฐานไม่เท่ากันสักก้อน
+        for j in 0..14 {
+            let a = j as f32 / 14.0 * TAU + b.between(-0.1, 0.1);
+            let (c, s) = (a.cos(), a.sin());
+            let far = 1.0 / (c.abs() / (w / 2.0 + 0.17)).max(s.abs() / (d / 2.0 + 0.17));
+            let p = v(c * far, -0.06, s * far);
+            if p.z > d * 0.4 && p.x.abs() < 0.42 {
+                continue;
+            }
+            let size = b.between(0.14, 0.27);
+            let tone = b.between(0.82, 1.08);
+            b.ink(Mat::Stone, shade([160, 152, 140], tone)).rock(p, v(size * 1.2, size, size));
+        }
+    }
+    let side = if k.is_multiple_of(2) { -1.0 } else { 1.0 };
+    if age <= 4 {
+        // กองฟืนข้างบ้าน
+        for row in 0..3 {
+            for j in 0..4 - row {
+                let z = -d * 0.32 + (j as f32 + row as f32 * 0.5) * 0.125;
+                let p = v(side * (w / 2.0 + 0.24), 0.05 + row as f32 * 0.105, z);
+                let tone = b.between(0.85, 1.12);
+                b.ink(Mat::Wood, shade([150, 108, 70], tone)).log(
+                    p - v(0.17, 0.0, 0.0),
+                    p + v(0.17, 0.0, 0.0),
+                    0.058,
+                    6,
+                );
+            }
+        }
+    } else {
+        // รางน้ำฝนกับท่อลงดิน
+        b.ink(Mat::Metal, [120, 126, 134]);
+        for z in [1.0f32, -1.0] {
+            b.log(
+                v(-w / 2.0 - 0.1, y - 0.03, z * (d / 2.0 + 0.1)),
+                v(w / 2.0 + 0.1, y - 0.03, z * (d / 2.0 + 0.1)),
+                0.035,
+                6,
+            );
+        }
+        let x = side * (w / 2.0 + 0.09);
+        b.log(v(x, y - 0.03, d / 2.0 + 0.08), v(x, 0.05, d / 2.0 + 0.08), 0.03, 6);
+        b.log(v(x, 0.07, d / 2.0 + 0.08), v(x, 0.03, d / 2.0 + 0.26), 0.03, 6);
+    }
+    if age >= 2 && (style + k + age).is_multiple_of(2) {
+        // ไม้เลื้อยที่มุมบ้าน
+        b.ink(Mat::Leaf, [92, 148, 58]);
+        for j in 0..5 {
+            let f = j as f32 / 4.0;
+            let p = v(-side * (w / 2.0 + 0.02 - f * 0.05), up + 0.2 + f * 0.95, d * 0.42 - f * 0.12);
+            b.leaves(p, v(0.13, 0.2, 0.2 - f * 0.08), 8, 0.19);
+            b.ink(Mat::Leaf, [92, 148, 58]);
+        }
+    }
+    if (2..5).contains(&age) {
+        // ราวตากผ้าหลังบ้าน
+        let z = -d / 2.0 - 0.55;
+        b.ink(Mat::Wood, [140, 104, 70]);
+        for x in [-0.8, 0.8] {
+            b.log(v(x, -0.15, z), v(x, 0.95, z), 0.03, 5);
+        }
+        b.log(v(-0.8, 0.92, z), v(0.8, 0.92, z), 0.01, 3);
+        for (j, c) in [[244, 240, 228], [206, 96, 72], [110, 150, 190]].into_iter().enumerate() {
+            let x = -0.5 + j as f32 * 0.48;
+            b.ink(Mat::Cloth, c).drape(
+                [v(x - 0.17, 0.42, z + 0.05), v(x + 0.17, 0.4, z + 0.03), v(x + 0.17, 0.92, z), v(x - 0.17, 0.92, z)],
+                0.03,
+                3,
+            );
+        }
+    }
 }
 
 fn yurt(b: &mut Build, age: usize, k: usize) {
@@ -513,7 +610,7 @@ pub fn town_house(k: usize) -> Mesh {
         let y = 0.12 + f as f32 * story;
         b.sides(w, d, |b, wide| {
             let front = (wide - w).abs() < 0.01;
-            for x in if f == 0 && front { [-0.33, 0.33, 9.0] } else { [-0.33, 0.33, 0.0] } {
+            for x in if f == 0 || !front { [-0.33, 0.33, 9.0] } else { [-0.33, 0.33, 0.0] } {
                 if x < 9.0 {
                     b.window(v(x * wide, y + 0.36, 0.0), 0.34, 0.58, trim);
                 }
@@ -555,6 +652,43 @@ pub fn town_house(k: usize) -> Mesh {
         }
     }
     b.ink(Mat::Brick, shade(brick, 0.8)).block(top + v(-w * 0.3, -0.1, -d * 0.24), v(0.36, 1.45, 0.36), 0.03);
+    b.tiny(|b| {
+        // ฟันปลาใต้บัว หินมุมตึก ท่อน้ำ และระเบียงเหล็กดัด
+        b.ink(Mat::Plaster, shade(trim, 0.94)).sides(w, d, |b, wide| {
+            let n = (wide / 0.17) as usize;
+            for j in 0..n {
+                b.slab(v(((j as f32 + 0.5) / n as f32 - 0.5) * wide, h + 0.02, 0.05), 0.08, 0.1, 0.1);
+            }
+        });
+        for (x, z) in [(1.0f32, 1.0f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+            for j in 0..(h / 0.23) as usize {
+                let long = if j % 2 == 0 { 0.26 } else { 0.17 };
+                let p = v(x * (w / 2.0 - long / 2.0 + 0.025), 0.13 + j as f32 * 0.23, z * (d / 2.0 - 0.1 + 0.025));
+                b.slab(p, long, 0.205, 0.2);
+            }
+        }
+        b.ink(Mat::Metal, [70, 74, 82]).log(
+            v(w / 2.0 + 0.05, 0.1, -d * 0.36),
+            v(w / 2.0 + 0.05, h + 0.1, -d * 0.36),
+            0.035,
+            6,
+        );
+        b.at(v(0.0, 0.12 + story, d / 2.0), |b| {
+            b.ink(Mat::Plaster, trim).slab(v(0.0, 0.2, 0.2), 0.62, 0.06, 0.4);
+            b.door(v(0.0, 0.26, 0.0), 0.34, 0.68, [86, 66, 56], trim);
+            b.ink(Mat::Metal, [46, 48, 56]);
+            for j in 0..9 {
+                b.log(v(-0.29 + j as f32 * 0.0725, 0.26, 0.38), v(-0.29 + j as f32 * 0.0725, 0.52, 0.38), 0.009, 4);
+            }
+            for s in [1.0f32, -1.0] {
+                b.log(v(s * 0.29, 0.52, 0.02), v(s * 0.29, 0.52, 0.38), 0.014, 4);
+                b.log(v(s * 0.29, 0.26, 0.2), v(s * 0.29, 0.52, 0.2), 0.009, 4);
+                b.log(v(s * 0.24, 0.0, 0.02), v(s * 0.24, 0.2, 0.32), 0.016, 4);
+            }
+            b.log(v(-0.29, 0.52, 0.38), v(0.29, 0.52, 0.38), 0.016, 4);
+        });
+        b.ink(Mat::Stone, [150, 142, 134]).slab(top + v(-w * 0.3, 1.33, -d * 0.24), 0.44, 0.05, 0.44);
+    });
     b.fine(|b| {
         b.ink(Mat::Plain, [196, 104, 72]).drum(top + v(-w * 0.3 - 0.07, 1.33, -d * 0.24), 0.07, 0.06, 0.24, 7);
         b.drum(top + v(-w * 0.3 + 0.09, 1.33, -d * 0.24), 0.07, 0.06, 0.18, 7);
@@ -710,6 +844,133 @@ pub fn future(k: usize) -> Mesh {
             });
         }
     }
+    b.tiny(|b| tomorrow(b, k, white, dark, neon));
     b.rig(Rig::Still);
     b.done()
+}
+
+/// ของชิ้นเล็กบนตึกยุคอวกาศ: ครีบ ราวกันตก เสาสัญญาณ เครื่องระบายอากาศ และไฟบอกทาง
+fn tomorrow(b: &mut Build, k: usize, white: Rgb, dark: Rgb, neon: Rgb) {
+    let dish = |b: &mut Build, p: Vec3, r: f32| {
+        b.ink(Mat::Metal, dark).log(p, p + v(0.0, r * 1.4, 0.0), r * 0.09, 6);
+        b.posed(p + v(0.0, r * 1.5, 0.0), glam::Quat::from_rotation_x(0.9), |b| {
+            b.ink(Mat::Plain, white).lathe(Vec3::ZERO, &[(0.0, 0.0), (r * 0.7, r * 0.14), (r, r * 0.42)], 14);
+            b.lathe(Vec3::ZERO, &[(r, r * 0.42), (r * 0.7, r * 0.17), (0.0, r * 0.03)], 14);
+            b.ink(Mat::Metal, dark).log(Vec3::ZERO, v(0.0, r * 0.8, 0.0), r * 0.05, 5);
+        });
+    };
+    match k {
+        0 => {
+            for (x, z, h, r) in [(-0.75, -0.55, 5.4f32, 1.05f32), (0.8, -0.2, 3.9, 0.9), (-0.25, 0.85, 2.7, 0.78)] {
+                let p = v(x, 0.0, z);
+                b.at(p, |b| {
+                    b.ink(Mat::Plain, white).around(18, r * 0.98, |b, _| {
+                        b.slab(v(0.0, h, 0.0), 0.028, 0.43, 0.04);
+                    });
+                    b.ink(Mat::Metal, dark).around(12, 0.3, |b, j| {
+                        b.slab(v(0.0, 0.2, 0.0), 0.03, h - 0.7, if j % 3 == 0 { 0.07 } else { 0.03 });
+                    });
+                    b.around(10, r * 0.62, |b, _| {
+                        b.log(v(0.0, h - 0.2, -r * 0.25), v(0.0, h - 0.06, r * 0.26), 0.018, 4);
+                    });
+                    b.ink(Mat::Glow, [255, 236, 190]).around(9, r * 0.9, |b, j| {
+                        if j % 2 == 0 {
+                            b.slab(v(0.0, h + 0.1, 0.0), 0.16, 0.2, 0.02);
+                        }
+                    });
+                });
+                dish(b, p + v(-r * 0.4, h + 0.58, 0.1), 0.17);
+            }
+        }
+        1 => {
+            let mut y = 0.1;
+            for t in 0..4 {
+                let (w, h) = (2.3 - t as f32 * 0.42, 1.9 - t as f32 * 0.2);
+                b.ink(Mat::Metal, [206, 212, 226]).sides(w, w, |b, wide| {
+                    let n = (wide / 0.42).round() as usize;
+                    for j in 1..n {
+                        b.slab(v((j as f32 / n as f32 - 0.5) * wide, y, 0.02), 0.035, h, 0.07);
+                    }
+                    for j in 1..4 {
+                        b.slab(v(0.0, y + h * j as f32 / 4.0, 0.012), wide, 0.03, 0.045);
+                    }
+                });
+                let next = 2.3 - (t + 1) as f32 * 0.42;
+                if t < 3 {
+                    b.ink(Mat::Leaf, [84, 170, 96]);
+                    for s in [1.0f32, -1.0] {
+                        b.leaves(v(s * (w + next) * 0.25, y + h + 0.2, w * 0.36), v(0.13, 0.1, 0.13), 7, 0.17);
+                        b.ink(Mat::Leaf, [84, 170, 96]);
+                    }
+                }
+                y += h + 0.06;
+            }
+            dish(b, v(0.3, y - 0.02, 0.2), 0.2);
+            super::things::vent(b, v(-0.28, y - 0.02, -0.2), 0.22);
+        }
+        2 => {
+            b.ink(Mat::Metal, [206, 212, 226]).at(v(0.0, 1.4, -0.2), |b| {
+                b.around(20, 1.17, |b, _| {
+                    b.slab(v(0.0, 1.72, 0.0), 0.026, 0.5, 0.05);
+                });
+                b.around(12, 0.8, |b, _| {
+                    b.log(v(0.0, 1.46, -0.3), v(0.0, 1.62, 0.4), 0.02, 4);
+                });
+            });
+            b.ink(Mat::Plain, shade(white, 0.86)).sides(2.5, 1.9, |b, wide| {
+                for j in 0..4 {
+                    b.slab(v((j as f32 / 3.0 - 0.5) * wide * 0.8, 0.24, 0.01), 0.03, 1.0, 0.03);
+                }
+            });
+            dish(b, v(0.55, 3.8, 0.1), 0.24);
+            b.ink(Mat::Glow, neon).slab(v(0.0, 1.24, 0.98), 1.2, 0.09, 0.03);
+        }
+        3 => {
+            for (x, y, z, yaw) in [(0.0, 0.1, 0.0, 0.0), (0.3, 1.22, -0.2, 0.5), (-0.2, 2.34, 0.1, -0.35f32)] {
+                b.turned(v(x, y, z), yaw, |b| {
+                    b.ink(Mat::Metal, dark);
+                    for s in [1.0f32, -1.0] {
+                        for j in 0..3 {
+                            b.slab(v(-0.7 + j as f32 * 0.7, 0.2, s * 0.755), 0.02, 0.7, 0.02);
+                        }
+                        b.log(v(-0.86, 0.9, s * 0.7), v(0.86, 0.9, s * 0.7), 0.018, 5);
+                    }
+                    b.ink(Mat::Plain, shade(white, 0.8)).block(v(0.55, 1.03, -0.2), v(0.4, 0.12, 0.3), 0.03);
+                    b.ink(Mat::Metal, dark).drum(v(-0.5, 1.03, -0.3), 0.13, 0.13, 0.08, 12);
+                    b.ink(Mat::Glass, [36, 72, 160]).posed(
+                        v(-0.1, 1.08, 0.25),
+                        glam::Quat::from_rotation_x(0.3),
+                        |b| {
+                            b.slab(Vec3::ZERO, 0.62, 0.03, 0.4);
+                        },
+                    );
+                });
+            }
+            dish(b, v(0.15, 3.4, -0.2), 0.22);
+        }
+        _ => {
+            b.ink(Mat::Metal, [206, 212, 226]);
+            for s in [1.0f32, -1.0] {
+                for j in 0..14 {
+                    b.slab(v(0.0, 0.5 + j as f32 * 0.43, s * 0.81), 1.74, 0.028, 0.05);
+                }
+                for x in [-0.46, 0.0, 0.46] {
+                    b.slab(v(x, 0.1, s * 0.81), 0.03, 6.4, 0.06);
+                }
+            }
+            b.posed(v(0.0, 6.5, 0.0), glam::Quat::from_rotation_x(0.5), |b| {
+                for j in 0..6 {
+                    b.slab(v(-0.8 + j as f32 * 0.32, 0.27, 0.0), 0.018, 0.012, 1.58);
+                }
+                for j in 0..4 {
+                    b.slab(v(0.0, 0.27, -0.6 + j as f32 * 0.4), 1.68, 0.012, 0.018);
+                }
+            });
+        }
+    }
+    b.ink(Mat::Glow, neon).around(8, 1.52, |b, j| {
+        if j % 2 == 1 {
+            b.drum(v(0.0, 0.08, 0.0), 0.04, 0.03, 0.1, 6);
+        }
+    });
 }

@@ -104,6 +104,16 @@ fn body(b: &mut Build, dress: Dress, long: bool, gear: Gear) {
                 6,
             );
             key(b, Mat::Skin, SKIN).ball(v(0.177 * s, 0.375, 0.035), Vec3::splat(0.04), 4, 0.0);
+            b.tiny(|b| {
+                // ปลายแขนเสื้อหรือกำไล และนิ้วโป้ง
+                if dress == Dress::Fur {
+                    b.ink(Mat::Plain, [232, 214, 170])
+                } else {
+                    b.dye(Mat::Cloth, 170)
+                };
+                b.log(v(0.172 * s, 0.425, 0.024), v(0.175 * s, 0.402, 0.029), 0.042, 7);
+                key(b, Mat::Skin, SKIN).ball(v(0.152 * s, 0.372, 0.06), v(0.014, 0.022, 0.014), 3, 0.0);
+            });
             if s < 0.0 {
                 hold(b, gear, v(-0.177, 0.375, 0.04));
             } else if matches!(gear, Gear::Spear | Gear::Sword) {
@@ -118,6 +128,36 @@ fn body(b: &mut Build, dress: Dress, long: bool, gear: Gear) {
             }
         });
     }
+    b.tiny(|b| {
+        let brass: Rgb = [224, 180, 84];
+        match dress {
+            Dress::Fur => {
+                // สร้อยเขี้ยวสัตว์
+                for k in 0..7 {
+                    let a = (k as f32 / 6.0 - 0.5) * 1.9;
+                    b.ink(Mat::Plain, [244, 234, 208]).cone(
+                        v(a.sin() * 0.088, 0.6 - a.cos() * 0.035, a.cos() * 0.088),
+                        0.011,
+                        0.034,
+                        4,
+                    );
+                }
+            }
+            _ => {
+                b.dye(Mat::Cloth, 178).lathe(v(0.0, 0.625, 0.0), &[(0.086, 0.0), (0.07, 0.04), (0.062, 0.042)], 9);
+                if dress != Dress::Robe {
+                    b.ink(Mat::Metal, brass).slab(v(0.0, 0.398, 0.122), 0.042, 0.04, 0.012);
+                    b.ink(Mat::Plain, [104, 74, 50]).block(v(0.1, 0.35, 0.062), v(0.05, 0.07, 0.05), 0.012);
+                }
+                if matches!(dress, Dress::Coat | Dress::Robe) {
+                    for k in 0..3 {
+                        let y = 0.48 + k as f32 * 0.05;
+                        b.ink(Mat::Metal, brass).ball(v(0.0, y, 0.124 - k as f32 * 0.006), Vec3::splat(0.0095), 3, 0.0);
+                    }
+                }
+            }
+        }
+    });
     b.joint(1, v(0.0, 0.68, 0.0), |b| {
         let c = v(0.0, 0.81, 0.0);
         key(b, Mat::Skin, SKIN).log(v(0.0, 0.64, 0.0), v(0.0, 0.72, 0.0), 0.045, 6);
@@ -130,6 +170,16 @@ fn body(b: &mut Build, dress: Dress, long: bool, gear: Gear) {
                 key(b, Mat::Skin, SKIN).ball(c + v(0.135 * s, -0.01, 0.0), v(0.02, 0.035, 0.026), 3, 0.0);
             }
             b.ink(Mat::Plain, [150, 66, 62]).slab(c + v(0.0, -0.075, 0.112), 0.05, 0.012, 0.012);
+        });
+        b.tiny(|b| {
+            // คิ้ว ประกายตา และแก้มแดง
+            for s in [1.0, -1.0] {
+                key(b, Mat::Leaf, HAIR).posed(c + v(0.05 * s, 0.058, 0.118), Quat::from_rotation_z(-0.18 * s), |b| {
+                    b.slab(Vec3::ZERO, 0.046, 0.011, 0.014);
+                });
+                b.ink(Mat::Plain, [255; 3]).ball(c + v(0.049 * s + 0.007, 0.022, 0.133), Vec3::splat(0.0055), 3, 0.0);
+                b.ink(Mat::Skin, [236, 132, 116]).ball(c + v(0.083 * s, -0.036, 0.098), v(0.021, 0.014, 0.01), 3, 0.0);
+            }
         });
         let hat = head_wear(b, dress, gear, c);
         if !hat {

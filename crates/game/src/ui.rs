@@ -983,8 +983,44 @@ fn Settings() -> impl IntoView {
     let band = RwSignal::new(if sound::muted() { 0 } else { (sound::music() * 100.0).round() as i32 });
     let owl = RwSignal::new(store::flag("owl", true));
     let number = engine::with(|g| g.world.seed).unwrap_or(0);
+    let level = RwSignal::new(engine::with(|g| g.level).unwrap_or(0));
     view! {
         <h2>"เมนู"</h2>
+        <fieldset class="levels">
+            <legend>"คุณภาพภาพ"</legend>
+            {engine::LEVELS
+                .into_iter()
+                .enumerate()
+                .map(|(k, name)| {
+                    let k = k as u8;
+                    view! {
+                        <label class:on=move || level.get() == k>
+                            <input
+                                type="radio"
+                                name="level"
+                                prop:checked=move || level.get() == k
+                                on:change=move |_| {
+                                    level.set(k);
+                                    sound::cue(sound::Cue::Select);
+                                    engine::with(|g| g.set_level(k));
+                                }
+                            />
+                            {name}
+                        </label>
+                    }
+                })
+                .collect_view()}
+            <p>
+                {move || {
+                    [
+                        "ปรับความคมให้ลื่นเสมอ",
+                        "เบาที่สุด สำหรับมือถือและเครื่องเก่า",
+                        "ผิวนูน เงานุ่ม เงาตามซอก",
+                        "วาดละเอียดกว่าจอและเห็นรายละเอียดไกลขึ้น เหมาะกับการ์ดจอแยก",
+                    ][level.get() as usize]
+                }}
+            </p>
+        </fieldset>
         <label class="volume">
             "เสียงเอฟเฟกต์"
             <input

@@ -70,8 +70,12 @@ pub enum Rig {
 pub struct Mesh {
     pub verts: Vec<Vert>,
     pub index: Vec<u32>,
-    /// จำนวน index ของส่วนหยาบ ใช้วาดเมื่ออยู่ไกล
+    /// จำนวน index ของส่วนหยาบ ใช้วาดเมื่ออยู่ไกลและในแผนที่เงา
     pub coarse: usize,
+    /// ส่วนต้นที่เป็นทรงหยาบ ซูมใกล้มากจะเริ่มวาดหลังส่วนนี้ เพราะในชิ้นจิ๋วมีทรงมนมาแทน
+    pub rough: usize,
+    /// จำนวน index เมื่อไม่รวมชิ้นจิ๋วที่เห็นเฉพาะตอนซูมใกล้มาก
+    pub middle: usize,
     pub rig: Rig,
     pub pivots: [[f32; 3]; 8],
 }
@@ -90,17 +94,22 @@ pub fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
+const ROUGH: u8 = 255;
+
 pub struct Build {
     verts: Vec<Vert>,
+    rough: Vec<u32>,
     base: Vec<u32>,
     fine: Vec<u32>,
+    tiny: Vec<u32>,
     stack: Vec<Affine3A>,
     at: Affine3A,
     color: Rgb,
     tint: u8,
     mat: Mat,
     bone: u8,
-    detail: bool,
+    /// 0 เห็นทุกระยะ 1 ระยะใกล้ 2 ใกล้มาก และ [`ROUGH`] เห็นจนกว่าจะซูมใกล้มาก
+    detail: u8,
     seed: i32,
     rig: Rig,
     pivots: [[f32; 3]; 8],
@@ -116,15 +125,17 @@ impl Build {
     pub fn new() -> Build {
         Build {
             verts: vec![],
+            rough: vec![],
             base: vec![],
             fine: vec![],
+            tiny: vec![],
             stack: vec![],
             at: Affine3A::IDENTITY,
             color: [200; 3],
             tint: 0,
             mat: Mat::Plain,
             bone: 0,
-            detail: false,
+            detail: 0,
             seed: 1,
             rig: Rig::Still,
             pivots: [[0.0; 3]; 8],
@@ -132,9 +143,25 @@ impl Build {
     }
 
     pub fn done(mut self) -> Mesh {
-        let coarse = self.base.len();
-        self.base.append(&mut self.fine);
-        Mesh { verts: self.verts, index: self.base, coarse, rig: self.rig, pivots: self.pivots }
+        let rough = self.rough.len();
+        let mut index = self.rough;
+        index.append(&mut self.base);
+        let coarse = index.len();
+        index.append(&mut self.fine);
+        let middle = index.len();
+        index.append(&mut self.tiny);
+        // เรียงจุดตามลำดับที่วาด ระยะไกลจึงอ่านหน่วยความจำติดกัน ไม่กระโดดข้ามจุดของชิ้นจิ๋ว
+        let mut place = vec![u32::MAX; self.verts.len()];
+        let mut verts = Vec::with_capacity(self.verts.len());
+        for i in &mut index {
+            let new = &mut place[*i as usize];
+            if *new == u32::MAX {
+                *new = verts.len() as u32;
+                verts.push(self.verts[*i as usize]);
+            }
+            *i = *new;
+        }
+        Mesh { verts, index, coarse, rough, middle, rig: self.rig, pivots: self.pivots }
     }
 
     pub fn rig(&mut self, rig: Rig) -> &mut Self {
@@ -193,7 +220,15 @@ impl Build {
     }
     /// รายละเอียดที่เห็นเฉพาะระยะใกล้
     pub fn fine(&mut self, f: impl FnOnce(&mut Self)) -> &mut Self {
-        let was = std::mem::replace(&mut self.detail, true);
+        self.level(1, f)
+    }
+    /// ชิ้นจิ๋วที่เห็นเฉพาะตอนซูมใกล้มาก
+    pub fn tiny(&mut self, f: impl FnOnce(&mut Self)) -> &mut Self {
+        self.level(2, f)
+    }
+    fn level(&mut self, at_least: u8, f: impl FnOnce(&mut Self)) -> &mut Self {
+        let was = self.detail;
+        self.detail = was.max(at_least);
         f(self);
         self.detail = was;
         self
@@ -221,7 +256,12 @@ impl Build {
         self.verts.len() as u32 - 1
     }
     fn tri(&mut self, a: u32, b: u32, c: u32) {
-        let into = if self.detail { &mut self.fine } else { &mut self.base };
+        let into = match self.detail {
+            0 => &mut self.base,
+            1 => &mut self.fine,
+            ROUGH => &mut self.rough,
+            _ => &mut self.tiny,
+        };
         into.extend([a, b, c]);
     }
 
@@ -369,6 +409,35 @@ impl Build {
 
     /// ทรงกลึง: (รัศมี, ความสูง) จากล่างขึ้นบน มุมหักจะคมเอง
     pub fn lathe(&mut self, p: Vec3, profile: &[(f32, f32)], sides: usize) -> &mut Self {
+        if sides < 9 {
+            return self.spun(p, profile, sides);
+        }
+        self.round(|b| b.spun(p, profile, sides), |b| b.spun(p, profile, sides * 3 / 2))
+    }
+    /// ของที่เห็นทุกระยะมีสองทรง: หยาบเป็นปกติ มนเมื่อซูมใกล้มาก
+    fn round(
+        &mut self,
+        rough: impl FnOnce(&mut Self) -> &mut Self,
+        smooth: impl FnOnce(&mut Self) -> &mut Self,
+    ) -> &mut Self {
+        match self.detail {
+            0 => {
+                self.detail = ROUGH;
+                rough(self);
+                self.detail = 2;
+                smooth(self);
+                self.detail = 0;
+            }
+            1 => {
+                rough(self);
+            }
+            _ => {
+                smooth(self);
+            }
+        }
+        self
+    }
+    fn spun(&mut self, p: Vec3, profile: &[(f32, f32)], sides: usize) -> &mut Self {
         let slope = |a: (f32, f32), b: (f32, f32)| {
             let d = (b.0 - a.0, b.1 - a.1);
             let l = d.0.hypot(d.1).max(1e-5);
@@ -413,6 +482,13 @@ impl Build {
 
     /// ทรงกลมบุบได้ `rough` 0..1 ผิวเรียบต่อเนื่อง
     pub fn ball(&mut self, c: Vec3, r: Vec3, rows: usize, rough: f32) -> &mut Self {
+        // ลูกบุบคือพุ่มไม้ รูปทรงมาจากจำนวนแถวเดิม
+        if rough > 0.0 || rows < 4 {
+            return self.lump(c, r, rows, rough);
+        }
+        self.round(|b| b.lump(c, r, rows, rough), |b| b.lump(c, r, rows + 3, rough))
+    }
+    fn lump(&mut self, c: Vec3, r: Vec3, rows: usize, rough: f32) -> &mut Self {
         let cols = rows * 2;
         let seed = self.seed as u64 + 17;
         self.seed += 3;
@@ -456,8 +532,8 @@ impl Build {
 
     /// ก้อนหินเหลี่ยม ฐานจมดินเล็กน้อย
     pub fn rock(&mut self, p: Vec3, size: Vec3) -> &mut Self {
-        const ROWS: usize = 5;
-        const COLS: usize = 8;
+        // หินก้อนเล็กใช้เหลี่ยมน้อย
+        let (rows, cols) = if size.max_element() > 0.5 { (7, 12) } else { (4, 7) };
         let was = self.mat;
         if was == Mat::Stone {
             self.mat = Mat::Rock;
@@ -472,8 +548,8 @@ impl Build {
             })
             .collect();
         let point = |i: usize, j: usize| {
-            let j = if i == 0 || i == ROWS { 0 } else { j % COLS };
-            let (a, b) = (i as f32 / ROWS as f32 * PI, (j as f32 + (i % 2) as f32 * 0.5) / COLS as f32 * TAU);
+            let j = if i == 0 || i == rows { 0 } else { j % cols };
+            let (a, b) = (i as f32 / rows as f32 * PI, (j as f32 + (i % 2) as f32 * 0.5) / cols as f32 * TAU);
             let mut d = v(a.sin() * b.cos(), a.cos(), a.sin() * b.sin());
             d *= 0.9 + hash2(seed, i as i32, j as i32) * 0.3;
             for (n, far) in &cuts {
@@ -484,13 +560,13 @@ impl Build {
             }
             p + v(d.x * size.x / 2.0, (d.y * 0.5 + 0.38) * size.y, d.z * size.z / 2.0)
         };
-        for i in 0..ROWS {
-            for j in 0..COLS {
+        for i in 0..rows {
+            for j in 0..cols {
                 let (a, b, c, d) = (point(i, j), point(i, j + 1), point(i + 1, j + 1), point(i + 1, j));
                 if i > 0 {
                     self.face(&[a, b, if i % 2 == 0 { d } else { c }]);
                 }
-                if i + 1 < ROWS {
+                if i + 1 < rows {
                     if i % 2 == 0 {
                         self.face(&[b, c, d]);
                     } else {
@@ -548,7 +624,81 @@ impl Build {
                 }
             }
         }
+        let ridge_line: Vec<Vec3> = (0..=steps).map(|k| at(k, 0.0, 0.02)).collect();
+        let eaves = [1.0f32, -1.0].map(|s| {
+            let mut line: Vec<Vec3> = (0..=steps).map(|k| at(k, s, -thick * 0.5)).collect();
+            // เรียงให้ปลายลอนหันออกนอกชายคาทั้งสองด้าน
+            if s < 0.0 {
+                line.reverse();
+            }
+            line
+        });
+        self.crest(&[ridge_line], &eaves);
         self
+    }
+    /// ครอบสันกับชายคา: กระเบื้องมีครอบสันและปลายลอน ฟางมีเส้นห้อย เห็นเฉพาะระยะใกล้
+    fn crest(&mut self, ridges: &[Vec<Vec3>], eaves: &[Vec<Vec3>]) {
+        let (mat, color, tint) = (self.mat, self.color, self.tint);
+        if !matches!(mat, Mat::Tile | Mat::Thatch) {
+            return;
+        }
+        self.tiny(|b| {
+            b.color = shade(color, if tint == 0 { 0.8 } else { 0.86 });
+            for line in ridges {
+                let r = if mat == Mat::Tile { 0.052 } else { 0.075 };
+                b.mat = if mat == Mat::Tile { Mat::Plain } else { mat };
+                b.tube(&line.iter().map(|p| (*p, r)).collect::<Vec<_>>(), 6);
+                if mat == Mat::Tile {
+                    // รอยซ้อนของครอบสัน
+                    for w in line.windows(2) {
+                        let long = (w[1] - w[0]).length();
+                        let n = (long / 0.6) as usize;
+                        let d = (w[1] - w[0]).normalize_or(Vec3::X) * 0.03;
+                        for k in 0..n {
+                            let p = w[0].lerp(w[1], (k as f32 + 0.5) / n as f32);
+                            b.band(p - d, p + d, 0.066);
+                        }
+                    }
+                }
+            }
+            for line in eaves {
+                for w in line.windows(2) {
+                    let along = w[1] - w[0];
+                    let gap = if mat == Mat::Tile { 0.17 } else { 0.10 };
+                    let n = (along.length() / gap).round().max(1.0) as usize;
+                    let out = along.cross(Vec3::Y).normalize_or(Vec3::Z);
+                    for k in 0..n {
+                        let p = w[0].lerp(w[1], (k as f32 + 0.5) / n as f32);
+                        if mat == Mat::Tile {
+                            b.mat = Mat::Plain;
+                            let side = along.normalize_or(Vec3::X) * 0.056;
+                            let (front, up) = (p + out * 0.02, Vec3::Y * 0.056);
+                            b.face(&[front - side, front - up * 0.8, front + side, front + up]);
+                        } else {
+                            b.mat = Mat::Thatch;
+                            b.color = shade(color, b.between(0.74, 1.05));
+                            let half = along.normalize_or(Vec3::X) * 0.062;
+                            let tip = p - Vec3::Y * b.between(0.10, 0.20) + out * b.between(-0.03, 0.03);
+                            b.sheet(&[p - half + Vec3::Y * 0.05, tip, p + half + Vec3::Y * 0.05]);
+                        }
+                    }
+                }
+            }
+        });
+        (self.mat, self.color, self.tint) = (mat, color, tint);
+    }
+    /// ปลอกหกเหลี่ยมรอบท่อ ไม่มีฝาปิด
+    fn band(&mut self, a: Vec3, b: Vec3, r: f32) {
+        let dir = (b - a).normalize_or(Vec3::X);
+        let side = dir.any_orthonormal_vector();
+        let up = dir.cross(side);
+        let rim = |k: usize| {
+            let w = k as f32 / 6.0 * TAU;
+            (side * w.cos() + up * w.sin()) * r
+        };
+        for k in 0..6 {
+            self.face(&[a + rim(k), a + rim(k + 1), b + rim(k + 1), b + rim(k)]);
+        }
     }
     /// ผนังจั่วสามเหลี่ยมใต้หลังคา ทั้งสองด้าน
     pub fn gable_walls(&mut self, p: Vec3, w: f32, d: f32, h: f32) -> &mut Self {
@@ -588,6 +738,17 @@ impl Build {
             lid.reverse();
             self.face(&lid);
         }
+        // ตะเข้สันทับรอยต่อสี่มุม และชายคารอบบ้าน
+        let corner = |k: usize| (0..=rows).map(|r| pick(r)[k] + Vec3::Y * 0.02).collect::<Vec<_>>();
+        let mut ridges = [0, 2, 4, 6].map(corner).to_vec();
+        if long > 0.05 && top == 0.0 {
+            ridges.push(vec![pick(rows)[2] + Vec3::Y * 0.02, pick(rows)[0] + Vec3::Y * 0.02]);
+        }
+        let foot = pick(0);
+        let eaves: Vec<Vec<Vec3>> = (0..8)
+            .map(|k| vec![foot[(k + 1) % 8], foot[k]].into_iter().map(|p| p - Vec3::Y * 0.03).collect())
+            .collect();
+        self.crest(&ridges, &eaves);
         self
     }
 
@@ -630,6 +791,8 @@ impl Build {
     /// แผ่นใบไม้กระจายรอบทรงกลม ผิวชี้ออกจากกลางพุ่มเพื่อให้แสงนุ่ม
     pub fn leaves(&mut self, c: Vec3, r: Vec3, n: usize, size: f32) -> &mut Self {
         let color = self.color;
+        // ใบครึ่งหนึ่งโผล่เฉพาะตอนมองใกล้ จากไกลพุ่มยังทึบเท่าเดิม
+        let (n, size) = (n * 2, size * 0.84);
         self.mat = Mat::Card;
         for k in 0..n {
             let f = (k as f32 + 0.5) / n as f32;
@@ -645,7 +808,9 @@ impl Build {
             let q = [v(-0.5, -0.5, 0.0), v(0.5, -0.5, 0.0), v(0.5, 0.5, 0.0), v(-0.5, 0.5, 0.0)];
             let q = q.map(|p| at + spin * (p * s));
             let n = (out + Vec3::Y * 0.25).normalize_or(Vec3::Y);
-            self.face_toward(&q, n);
+            self.level(if k % 2 == 1 { 2 } else { 0 }, |b| {
+                b.face_toward(&q, n);
+            });
         }
         self.color = color;
         self
@@ -666,6 +831,30 @@ impl Build {
             b.slab(p + v(w / 2.0, 0.0, 0.03), 0.05, h, 0.06);
             b.slab(p + v(0.0, 0.0, 0.03), 0.035, h, 0.04);
         });
+        self.tiny(|b| {
+            b.ink(Mat::Plain, frame); // ซี่ขวางและบานเกล็ดสองข้าง
+            b.slab(p + v(0.0, h * 0.58, 0.028), w, 0.024, 0.034);
+            if h > 0.42 {
+                let leaf = shade(frame, 0.78);
+                for s in [1.0f32, -1.0] {
+                    let x = s * (w / 2.0 + 0.095);
+                    let q = [v(-0.062, 0.0, 0.035), v(0.062, 0.0, 0.035), v(0.062, h, 0.035), v(-0.062, h, 0.035)];
+                    b.ink(Mat::Wood, leaf).face(&q.map(|c| p + v(x, 0.0, 0.0) + c));
+                    b.ink(Mat::Plain, shade(leaf, 0.82));
+                    for k in 0..5 {
+                        // เกล็ดเอียงแผ่นเดียว หน้าต่างมีหลายบานจึงต้องเบา
+                        let y = h * (0.10 + k as f32 * 0.172);
+                        let q = [
+                            v(-0.046, y, 0.05),
+                            v(0.046, y, 0.05),
+                            v(0.046, y + 0.05, 0.037),
+                            v(-0.046, y + 0.05, 0.037),
+                        ];
+                        b.face(&q.map(|c| p + v(x, 0.0, 0.0) + c));
+                    }
+                }
+            }
+        });
         (self.mat, self.color, self.tint) = keep;
         self
     }
@@ -677,6 +866,23 @@ impl Build {
             b.slab(p + v(-w / 2.0 - 0.04, 0.0, 0.04), 0.08, h + 0.08, 0.1);
             b.slab(p + v(w / 2.0 + 0.04, 0.0, 0.04), 0.08, h + 0.08, 0.1);
             b.slab(p + v(0.0, h, 0.04), w + 0.16, 0.08, 0.1);
+        });
+        self.tiny(|b| {
+            b.ink(Mat::Plain, frame);
+            b.slab(p + v(0.0, h + 0.08, 0.05), w + 0.24, 0.04, 0.14);
+            b.ink(Mat::Stone, [150, 144, 134]).slab(p + v(0.0, -0.02, 0.09), w + 0.1, 0.05, 0.2);
+            // แผงบนบานประตู บานพับ และมือจับ
+            b.ink(Mat::Wood, shade(color, 0.78));
+            for x in [-0.24, 0.24] {
+                for (y, tall) in [(0.08, 0.34), (0.5, 0.4)] {
+                    b.block(p + v(x * w, y * h, 0.045), v(w * 0.36, h * tall, 0.03), 0.012);
+                }
+            }
+            b.ink(Mat::Metal, [60, 58, 62]);
+            for y in [0.2, 0.78] {
+                b.slab(p + v(-w * 0.32, h * y, 0.055), w * 0.3, 0.025, 0.02);
+            }
+            b.ink(Mat::Metal, [226, 180, 84]).ball(p + v(w * 0.36, h * 0.46, 0.075), Vec3::splat(0.026), 3, 0.0);
         });
         (self.mat, self.color, self.tint) = keep;
         self
